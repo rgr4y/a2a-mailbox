@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "OpaqueId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "IdempotencyKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "Cursor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "PageQuery": {
+      "type": "object",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/Cursor"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "Open": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "sticky"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "temporary"
+            },
+            "participants": {
+              "type": "array",
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/OpaqueId"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "participants"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Mailbox": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/OpaqueId"
+            },
+            "owner": {
+              "$ref": "#/$defs/OpaqueId"
+            },
+            "created_at": {
+              "$ref": "#/$defs/Timestamp"
+            },
+            "type": {
+              "const": "sticky"
+            }
+          },
+          "required": [
+            "id",
+            "owner",
+            "created_at",
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/OpaqueId"
+            },
+            "owner": {
+              "$ref": "#/$defs/OpaqueId"
+            },
+            "created_at": {
+              "$ref": "#/$defs/Timestamp"
+            },
+            "type": {
+              "const": "temporary"
+            },
+            "expires_at": {
+              "$ref": "#/$defs/Timestamp"
+            }
+          },
+          "required": [
+            "id",
+            "owner",
+            "created_at",
+            "type",
+            "expires_at"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "MailboxPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/Mailbox"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "additionalProperties": false
+    },
+    "TypedData": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"
+        },
+        "payload": {}
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "Send": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "data": {
+          "$ref": "#/$defs/TypedData"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "Message": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "sender": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "data": {
+          "$ref": "#/$defs/TypedData"
+        }
+      },
+      "required": [
+        "id",
+        "sender",
+        "created_at",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "MessagePage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/Message"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "additionalProperties": false
+    },
+    "Empty": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "Receipt": {
+      "type": "object",
+      "properties": {
+        "message_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "received_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "message_id",
+        "received_at"
+      ],
+      "additionalProperties": false
+    },
+    "Close": {
+      "type": "object",
+      "properties": {
+        "closed_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "closed_at"
+      ],
+      "additionalProperties": false
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_request",
+            "invalid_cursor",
+            "unauthenticated",
+            "unapproved_peer",
+            "owner_required",
+            "not_found",
+            "idempotency_conflict",
+            "sticky_not_closable",
+            "payload_too_large",
+            "unsupported_media_type",
+            "unavailable",
+            "internal_error"
+          ]
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

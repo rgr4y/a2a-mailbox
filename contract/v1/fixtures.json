@@ -1,0 +1,274 @@
+{
+  "handoff": [
+    [
+      "Open",
+      {
+        "type": "sticky"
+      }
+    ],
+    [
+      "Mailbox",
+      {
+        "id": "sticky_a",
+        "owner": "session_a",
+        "created_at": "2026-12-04T23:18:00Z",
+        "type": "sticky"
+      }
+    ],
+    [
+      "Open",
+      {
+        "type": "temporary",
+        "participants": [
+          "session_b"
+        ]
+      }
+    ],
+    [
+      "Mailbox",
+      {
+        "id": "box_b",
+        "owner": "session_a",
+        "created_at": "2026-12-04T23:18:00Z",
+        "type": "temporary",
+        "expires_at": "2026-12-05T23:18:00Z"
+      }
+    ],
+    [
+      "Send",
+      {
+        "text": "The diagnostic notes are ready for your handoff."
+      }
+    ],
+    [
+      "Message",
+      {
+        "text": "The diagnostic notes are ready for your handoff.",
+        "id": "m1",
+        "sender": "session_b",
+        "created_at": "2026-12-04T23:18:00Z"
+      }
+    ],
+    [
+      "MailboxPage",
+      {
+        "items": [
+          {
+            "id": "sticky_a",
+            "owner": "session_a",
+            "created_at": "2026-12-04T23:18:00Z",
+            "type": "sticky"
+          },
+          {
+            "id": "box_b",
+            "owner": "session_a",
+            "created_at": "2026-12-04T23:18:00Z",
+            "type": "temporary",
+            "expires_at": "2026-12-05T23:18:00Z"
+          }
+        ],
+        "next_cursor": null
+      }
+    ]
+  ],
+  "review": [
+    [
+      "Send",
+      {
+        "text": "Review started.",
+        "data": {
+          "type": "review.started",
+          "payload": {
+            "head": "0123456789abcdef0123456789abcdef01234567"
+          }
+        }
+      }
+    ],
+    [
+      "MessagePage",
+      {
+        "items": [
+          {
+            "text": "Review started.",
+            "data": {
+              "type": "review.started",
+              "payload": {
+                "head": "0123456789abcdef0123456789abcdef01234567"
+              }
+            },
+            "id": "m2",
+            "sender": "session_b",
+            "created_at": "2026-12-04T23:18:00Z"
+          }
+        ],
+        "next_cursor": "opaque_example_1"
+      }
+    ],
+    [
+      "PageQuery",
+      {
+        "after": "opaque_example_1"
+      }
+    ],
+    [
+      "MessagePage",
+      {
+        "items": [],
+        "next_cursor": "opaque_example_1"
+      }
+    ],
+    [
+      "Empty",
+      {}
+    ],
+    [
+      "Receipt",
+      {
+        "message_id": "m2",
+        "received_at": "2026-12-04T23:18:00Z"
+      }
+    ],
+    [
+      "Close",
+      {
+        "closed_at": "2026-12-04T23:18:00Z"
+      }
+    ],
+    [
+      "IdempotencyKey",
+      "request_1"
+    ]
+  ],
+  "errors": [
+    [
+      "Error",
+      {
+        "code": "invalid_request"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "invalid_cursor"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "unauthenticated"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "unapproved_peer"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "owner_required"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "not_found"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "idempotency_conflict"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "sticky_not_closable"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "payload_too_large"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "unsupported_media_type"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "unavailable"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "internal_error"
+      }
+    ]
+  ],
+  "rejected": [
+    [
+      "Send",
+      {
+        "text": "The diagnostic notes are ready for your handoff.",
+        "sender": "session_a"
+      }
+    ],
+    [
+      "Send",
+      {
+        "text": ""
+      }
+    ],
+    [
+      "Open",
+      {
+        "type": "sticky",
+        "participants": [
+          "session_b"
+        ]
+      }
+    ],
+    [
+      "Open",
+      {
+        "type": "temporary",
+        "participants": [
+          "session_b",
+          "session_b"
+        ]
+      }
+    ],
+    [
+      "Open",
+      {
+        "type": "temporary",
+        "owner": "session_b",
+        "participants": []
+      }
+    ],
+    [
+      "Cursor",
+      "caller:collection:12"
+    ],
+    [
+      "PageQuery",
+      {
+        "after": ""
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "unknown"
+      }
+    ]
+  ]
+}
