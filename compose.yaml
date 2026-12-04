@@ -1,0 +1,19 @@
+name: a2a-mailbox
+services:
+  mailbox:
+    build: .
+    user: "${A2A_UID:-1000}:${A2A_GID:-1000}"
+    ports:
+      - "127.0.0.1:8091:8091"
+    volumes:
+      - type: bind
+        source: ./state
+        target: /state
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped

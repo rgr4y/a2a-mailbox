@@ -1,0 +1,96 @@
+"""Local operator CLI; credentials never travel through arguments or stdout."""
+import argparse
+from contextlib import closing
+import os
+from pathlib import Path
+from secrets import token_bytes
+from tempfile import NamedTemporaryFile
+
+from . import delivery, identity, registry
+
+
+def load(root):
+    return delivery.Store(root / 'mail.sqlite', (root / 'cursor.key').read_bytes())
+
+
+def bootstrap(root):
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key = root / 'cursor.key'
+    if not key.exists():
+        with NamedTemporaryFile(dir=root) as pending:
+            pending.write(token_bytes(32))
+            pending.flush()
+            os.fsync(pending.fileno())
+            try:
+                os.link(pending.name, key)
+            except FileExistsError:
+                pass
+    store = load(root)
+    store.install()
+    return store
+
+
+def register(store, agent, session):
+    with closing(registry.connect(store.path)) as db, db:
+        identity.register(db, identity.Identity(agent, session))
+
+
+def allow(store, owner, peer):
+    with closing(registry.connect(store.path)) as db, db:
+        identity.allow_peer(db, owner, peer)
+
+
+def issue_file(store, session, path):
+    with closing(registry.connect(store.path)) as db, db:
+        token = identity.issue(db, session)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, 'w', encoding='ascii') as stream:
+                stream.write(token + '\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+        except BaseException:
+            path.unlink()
+            raise
+
+
+def revoke_file(store, path):
+    token = path.read_text(encoding='ascii').strip()
+    if not identity.AUTHORIZATION.fullmatch('Bearer '+token):
+        raise ValueError('invalid credential file')
+    with closing(registry.connect(store.path)) as db, db:
+        identity.revoke(db, token)
+
+
+def root_path():
+    return Path(os.environ.get('A2A_STATE', '/state'))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest='action', required=True)
+    commands.add_parser('init')
+    for action, fields in (('register',('agent','session')),('allow',('owner','peer')),
+                           ('issue',('session','file')),('revoke',('file',))):
+        command = commands.add_parser(action)
+        for field in fields:
+            command.add_argument(field,type=Path if field=='file' else str)
+    cfg = parser.parse_args()
+    root = root_path()
+    os.umask(0o077)
+    if cfg.action == 'init':
+        bootstrap(root)
+        return
+    store = load(root)
+    if cfg.action == 'register':
+        register(store,cfg.agent,cfg.session)
+    elif cfg.action == 'allow':
+        allow(store,cfg.owner,cfg.peer)
+    elif cfg.action == 'issue':
+        issue_file(store,cfg.session,cfg.file)
+    elif cfg.action == 'revoke':
+        revoke_file(store,cfg.file)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!a2a/
+!a2a/*.py
+!contract/
+!contract/v1/
+!contract/v1/schema.json
