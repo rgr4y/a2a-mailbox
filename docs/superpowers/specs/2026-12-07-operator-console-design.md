@@ -1,6 +1,6 @@
 # Operator console — design
 
-Status: all decisions made; ready for an implementation plan. Nothing built.
+Status: revised 2026-12-07 after design review (`2026-12-07-operator-console-review.md`); ready for an implementation plan. Nothing built.
 
 ## Intent
 
@@ -52,23 +52,27 @@ The console fails even if it works when:
 
 ## Architecture
 
-- New module `a2a/console/` (WSGI app, queries, static assets) and entry point `python -m a2a.console`. Same image, second service `console` in `compose.yaml`: `127.0.0.1:8092:8092`, `./state:/state:ro`, plus `./console:/console:ro` for its own secrets, same hardening (`read_only`, `cap_drop: ALL`, `no-new-privileges`, tmpfs `/tmp`). Gunicorn, 1 worker, 2 threads.
-- SQLite opened with `file:/state/mail.sqlite?mode=ro` (`uri=True`), `PRAGMA query_only=1`, a `busy_timeout` of 250 ms, one short read transaction per request, every query bounded by `LIMIT`. No query may scan `messages.body` without a limit (search is bounded; see below). A busy database returns `503` to the console instead of waiting.
-- Under the rollback journal a console read holds a SHARED lock that delays API writers. Keep each request under ~50 ms on a 100k-message database (measure it). Switching the database to WAL would remove the conflict; it's a separate change to the API and its backup docs, not part of this work.
-- Published as `tailscale serve --bg --https=8445 http://127.0.0.1:8092`. Port 8445 is free on the deployed host today.
+- New module `a2a/console/` (WSGI app, queries, static assets) and entry point `python -m a2a.console`. Same image, opt-in second service `console` in `compose.yaml` under `profiles: [console]` (so bare `docker compose up -d --build` stays API-only): `127.0.0.1:8092:8092`, `./state:/state:ro`, plus `./console:/console:ro` for its own secrets, same hardening (`read_only`, `cap_drop: ALL`, `no-new-privileges`, tmpfs `/tmp`). Gunicorn, 1 worker, 2 threads.
+- **Filesystem boundary:** mounting `./state:/state:ro` prevents writes, not reads—the console process has read access to everything in `state/`, including `cursor.key` and any provisioned token files stored there. (Rollback-journal SQLite creates `mail.sqlite-journal` beside `mail.sqlite`, so bind-mounting only the `.sqlite` file does not work.) The console is explicitly trusted with read-only access to `state/`, and must never read, expose or log `cursor.key` contents (only check its existence for System). Add `/console/` to `.gitignore` and `.dockerignore` before issuing any operator token so `console/operators.json`, `console/session.key` and token files cannot be committed or baked into images.
+- SQLite opened with `file:/state/mail.sqlite?mode=ro` (`uri=True`), `PRAGMA query_only=1`, and a `busy_timeout` of 250 ms. Because `busy_timeout` limits wait time rather than lock hold time, every read connection also installs a per-query wall-clock deadline via `conn.set_progress_handler` (default 150 ms; aborts slow reads and returns `503` to the console). `LIMIT 50` caps output rows, not scan work: every query must either use an index or scan a bounded recent window (search scans at most the newest `N` messages by `seq DESC`; see below).
+- **NDJSON export (`/api/mailboxes/{id}/export`):** never hold a SQLite transaction open while the client downloads. Fetch messages in bounded batches (e.g. 200 rows per short read transaction keyed by `seq > last_seq`), releasing the connection between batches. Tradeoff (documented in UI/docs): an export of an active mailbox is consistent per batch, not a single point-in-time snapshot.
+- Under the rollback journal a console read holds a `SHARED` lock that delays API writers. Keep each standard request under ~50 ms on a 100k-message database (measured under concurrent writes). Switching the database to WAL would remove the conflict; it's a separate change to the API and its backup docs, not part of this work.
+- Published via Tailscale Serve (e.g. `tailscale serve --bg --https=8445 http://127.0.0.1:8092`; port 8445 is free on the deployed host today). See Authentication below for cookie-scope considerations when sharing a hostname across ports.
 - The schema has no index on `messages.sender`, `receipts.caller` or `participants.session`, and the read-only console can't add one. If the latency target needs an index, adding it is a small, separate API migration; measure first.
-- `issue` and `revoke` need write access to `console/`, so they run as a one-off `docker compose run --rm` with that directory mounted read-write; the long-running service keeps it read-only.
+- `issue` and `revoke` need write access to `console/`, so they run as a one-off `docker compose --profile console run --rm` with that directory mounted read-write; the long-running service keeps it read-only.
 - Version and build SHA baked into the image at build time (`A2A_BUILD`), shown in the UI.
 - No new Python dependencies. Front end is static ES modules and CSS served by the console, no build step, no CDN, no npm.
 
 ## Authentication and browser security
 
 - **Operator login:** `python -m a2a.console issue FILE` writes a new random operator token to a `0600` file and stores only its SHA-256 digest in `console/operators.json` (label, digest, created). `revoke FILE` removes it. Login page POST exchanges the token for a session cookie: `HttpOnly; Secure; SameSite=Strict; Path=/`, HMAC-signed with `console/session.key`, 12 h lifetime. Logout clears it.
+- **Cookie scope across ports:** `Secure` cookies are scoped by hostname, not port (RFC 6265 §8.5). Serving the console on `:8445` and the API on `:8444` on the same tailnet hostname causes the browser to send the console cookie to `:8444` as well. Prefer a distinct console hostname (e.g. a dedicated Tailscale service/node hostname) for strict cookie isolation. When sharing a hostname on `:8445`, the mailbox API must ignore and never log `Cookie` headers (verified by test), and no untrusted HTTP service should share that hostname.
 - **Optional second factor:** if `A2A_CONSOLE_TAILSCALE_LOGINS` is set, a request is only accepted when `Tailscale-User-Login` is in that list. Never the only factor, because anything on the host can reach the loopback port directly and set the header.
-- POSTs (login, logout) check `Origin` against the configured console origin. Every other route is `GET`. Login attempts are rate-limited per client (5/min).
+- POSTs (login, logout) check `Origin` against the configured console origin. Every other route is `GET`.
+- **Login rate limiting:** because Tailscale Serve proxies from `127.0.0.1`, keying only by `REMOTE_ADDR` collapses all clients into one bucket. When `A2A_CONSOLE_TRUST_TAILSCALE_HEADERS=1` (only valid when bound to loopback behind Tailscale Serve), key per-client limits (5/min) by `Tailscale-User-Login` (falling back to `REMOTE_ADDR` if absent); otherwise key by `REMOTE_ADDR`. Enforce an additional global login cap (20/min) so loopback callers cannot bypass per-client limits by rotating headers.
 - Headers on every response: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `Cross-Origin-Opener-Policy: same-origin`.
 - **Message bodies are hostile.** Render only through `textContent`, never `innerHTML` or a Markdown/HTML renderer. No auto-linking. Bidi overrides, zero-width and other control characters are shown as visible `⟨U+202E⟩` tokens and flagged. `data.payload` is shown as pretty-printed JSON text with depth and length limits. Long text folds to the configured line count.
-- The console logs each request as one JSON line to stdout: operator label, route, query parameters, mailbox ID, status, rows returned, duration, and the duration of each SQL query over 25 ms. It also logs startup config (non-secret), every login attempt with outcome and Tailscale login, logouts, cookie rejections with reason, SQLite busy/locked errors, and missing-file states (`audit.sqlite`, fonts). Exceptions log with stack traces. Never logged: tokens, cookies, session key, message bodies.
+- **Console logging:** one JSON line per request to stdout: operator label, route, whitelisted non-sensitive filter flags (e.g. `mailbox_id`, `state`, `action_filter`, `status_class`, `has_query`, `limit`), status, rows returned, duration, and the duration of each SQL query over 25 ms. It also logs startup config (non-secret), every login attempt with outcome and Tailscale login, logouts, cookie rejections with reason, SQLite busy/locked/interrupted errors, and missing-file states (`audit.sqlite`, fonts). Exceptions log exception class and traceback without raw query parameters or user input. Never logged: tokens, cookies, session key, raw query strings / `?q=` search text, or message bodies.
 
 ## What the console derives
 
@@ -81,9 +85,8 @@ The console fails even if it works when:
 | Session last activity | Max of its sent `messages.created_at` and its `receipts.received_at`. Approximate: reads aren't recorded |
 | Credentials | Active and revoked counts per session (no times exist) |
 | Grant use | A grant is "used" when a live temporary mailbox has that owner/peer pair |
-| Activity feed | Union of mailbox opened (`created_at`), message sent, receipt, mailbox closed, ordered by time |
+| Activity feed | Union of mailbox opened (`created_at`), message sent (`created_at`), receipt (`received_at`), mailbox closed (`closed_at`), ordered by total key `(ts DESC, kind_rank DESC, native_key DESC)` |
 | Storage | File size, `page_count`, `freelist_count`, `journal_mode`, row counts per table |
-| Change token | `max(messages.seq)`, `max(mailboxes.seq)`, receipt count, closed count, revoked count, hashed into an ETag |
 
 Request outcomes, auth failures and last use per credential come from the request history below. Still unknowable: who read without confirming, when a token was issued, and anything older than the history cap. The console says so where those would appear rather than leaving blanks.
 
@@ -114,10 +117,10 @@ The one change to the API service. Every request handled by `a2a/http.py` also w
 | `body` | full level only: the validated request body of `send` (text and data) |
 
 - Written after the response is computed, in its own short transaction with a short busy timeout. A failed audit write is logged by name to stdout and never changes the response.
-- Verbosity `A2A_AUDIT_LEVEL`: `full` (default during early development) stores everything above, including `send` bodies; `standard` stores everything except `body`. Message bodies in `full` outlive mailbox pruning until the audit cap removes them, so the console's Requests page can show a pruned conversation's sends.
-- Never stored at any level: the `Authorization` header, tokens, full cursors, the cursor key, and unvalidated input (anything failing validation is described by `detail`, not copied). Client address isn't useful (everything arrives from Tailscale Serve on loopback) and isn't stored.
-- 500s also log the exception class and stack trace to stdout. The existing rule against logging client input still applies to stdout.
-- Capped by the existing cleanup loop: rows older than `A2A_AUDIT_DAYS` (default 7) or beyond `A2A_AUDIT_MAX_ROWS` (default 200,000, newest kept) are deleted each minute.
+- Verbosity `A2A_AUDIT_LEVEL`: `full` (default during early development) stores everything above, including validated `send` bodies; `standard` stores everything except `body`. Message bodies in `full` outlive mailbox pruning until the audit cap removes them, so the console's Requests page can show a pruned conversation's sends.
+- **Secret boundary:** never collected or stored at any level are protocol secrets—the `Authorization` header, bearer tokens, `Cookie` header, full cursors, `cursor.key`, and unvalidated request input (anything failing validation is described by `detail`, not copied). Client address isn't useful (everything arrives from Tailscale Serve on loopback) and isn't stored. **Caveat for `full`:** validated `send` bodies (`text` and arbitrary `data.payload`) are stored verbatim and can contain secrets if an agent puts them in a message; set `A2A_AUDIT_LEVEL=standard` when message content must not be retained in `audit.sqlite`.
+- 500s also log the exception class and stack trace to stdout, without logging client input or raw exception strings that embed user input.
+- **Retention and disk cap:** `audit.sqlite` is created with `PRAGMA auto_vacuum = INCREMENTAL`. Each minute, the existing cleanup loop deletes rows older than `A2A_AUDIT_DAYS` (default 7), trims rows beyond `A2A_AUDIT_MAX_ROWS` (default 200,000, newest kept), and enforces a byte budget `A2A_AUDIT_MAX_BYTES` (default 268,435,456 = 256 MiB): when `page_count * page_size` exceeds the budget, delete oldest rows in batches until under 80% of the budget, then run `PRAGMA incremental_vacuum` so space is returned to the filesystem shared with `mail.sqlite`.
 - The stdout audit line stays as it is.
 - The console opens `audit.sqlite` read-only like the main database. If the file doesn't exist yet (older API), request-history panels say so and everything else works.
 
@@ -176,7 +179,7 @@ One row per logical session: agent label, session ID, active/revoked credential 
 
 ### Activity
 
-Chronological feed of derived events, newest first, filterable by session, mailbox, event type and time range. Keyset-paged by timestamp and sequence.
+Chronological feed of derived events, newest first, filterable by session, mailbox, event type and time range. Keyset-paged by a unique total ordering `(timestamp, event_kind, native_key)`—since `receipts` has no sequence column and two recipients can acknowledge the same message within the same millisecond (`native_key` is `mailbox.seq` for open/close, `message.seq` for send, and `(receipt.message, receipt.caller)` for receipt).
 
 ### Search
 
@@ -190,7 +193,7 @@ Build SHA and version, uptime of the console, database path, size, journal mode,
 
 Two layers:
 
-- **Server defaults** from environment: `A2A_CONSOLE_DEFAULTS` (JSON of any setting below), `A2A_CONSOLE_ORIGIN`, `A2A_CONSOLE_TAILSCALE_LOGINS`, `A2A_CONSOLE_SEARCH_WINDOW`.
+- **Server defaults** from environment: `A2A_CONSOLE_DEFAULTS` (JSON of any setting below), `A2A_CONSOLE_ORIGIN`, `A2A_CONSOLE_TAILSCALE_LOGINS`, `A2A_CONSOLE_TRUST_TAILSCALE_HEADERS`, `A2A_CONSOLE_SEARCH_WINDOW`, `A2A_CONSOLE_QUERY_TIMEOUT_MS`.
 - **Per-browser overrides** in `localStorage`, with an encoded `?view=` URL parameter so a view can be bookmarked or shared.
 
 | Setting | Default | Options |
@@ -258,31 +261,36 @@ eslint.config.js
 | `GET /api/search?q=&filters` | bounded results |
 | `GET /api/requests?before=&filters` | paged request history and per-minute buckets |
 | `GET /api/system` | system figures |
-| `GET /api/changes` | change token (ETag); `304` when unchanged |
 
-Pages of 50; keyset cursors are opaque but need no HMAC (the operator may read everything). All responses `no-store`.
+Pages of 50; keyset cursors are opaque but need no HMAC (the operator may read everything). All responses `no-store`. Refresh polls the active view's bounded endpoint directly on the configured interval (paused when the tab is hidden); `/api/changes` is intentionally omitted for v1 because a partial ETag misses session/credential/grant/audit writes and time-based expiry/alert transitions.
 
 ## Verification
 
-- Unit tests over a fixture database built through the real `delivery.Store`: each derived figure in the table above, mailbox states at their boundaries, grant use, activity ordering, search bounds.
+### Pre-handoff (local / disposable)
+
+- Unit tests over a fixture database built through the real `delivery.Store`: each derived figure in the table above, mailbox states at their boundaries, grant use, activity total ordering (including two receipts in the same millisecond across a page boundary), search bounds.
 - Read-only proof: the console's connection refuses `INSERT`/`UPDATE`/`DELETE` and `PRAGMA journal_mode=wal`; the Compose service has `/state` mounted `:ro`.
-- Lock test: run the API's own tests concurrently with console requests on one database; no API `503`s.
+- Contention and deadline test: on **one** shared 100k-message rollback-journal `mail.sqlite`, run concurrent API writes, periodic prune, console polling across all endpoints, and a slow-reading NDJSON export client. Assert zero API `503 unavailable`s, standard console queries under the ~50 ms target, and that the progress-handler deadline interrupts an artificially slow query with `503`.
 - Hostile content fixtures: `<script>`, `<img onerror>`, `javascript:` text, bidi overrides, zero-width joiners, 4,000-char lines, deeply nested `data.payload`, emoji. Headless Chromium renders each with no script execution, no network request, and visible control-character tokens.
-- Request history: one row per API request including 401/404/409/5xx with the right `detail`; `body` present only at `full` and only for `send`; no row or stdout line ever contains a token, `Authorization` value, full cursor or the cursor key; an audit write failure (read-only `audit.sqlite`) leaves the API response unchanged; the cap deletes by age and by count; API tests still pass with the audit write enabled; the console handles a missing `audit.sqlite`.
-- Auth tests: no cookie → login page; bad token → 401 and rate limit; revoked operator token → session rejected at next request; Tailscale allowlist on and header missing → 403; cross-origin POST → 403.
+- Request history and log hygiene: one row per API request including 401/404/409/5xx with the right `detail`; `body` present only at `full` and only for `send`; no `audit.sqlite` row or stdout line (API or console) ever contains a bearer token, `Authorization` value, `Cookie` header, full cursor, `cursor.key`, or console `?q=` search text; an audit write failure (read-only `audit.sqlite`) leaves the API response unchanged; cleanup enforces `A2A_AUDIT_DAYS`, `A2A_AUDIT_MAX_ROWS`, and `A2A_AUDIT_MAX_BYTES` (reclaiming disk space via `incremental_vacuum`); API tests still pass with audit enabled; the console handles a missing `audit.sqlite`.
+- Auth tests: no cookie → login page; bad token → 401 and per-client + global rate limits (both with and without `A2A_CONSOLE_TRUST_TAILSCALE_HEADERS`); revoked operator token → session rejected at next request; Tailscale allowlist on and header missing → 403; cross-origin POST → 403.
 - Layout check: both web-layout greps (inline CSS/JS/handlers; `innerHTML|insertAdjacentHTML|createElement`) return nothing over `a2a/console/public/`, and `npm run lint` is clean.
 - Headless Chromium screenshots of every page in both themes and all three densities, with reduced motion on and off.
-- Deployed smoke: unauthenticated `GET /` through the tailnet URL returns the login page; login with a throwaway operator token; overview lists a disposable mailbox created by `scripts/smoke_https.py`; revoke the operator token.
+- Disposable Compose check: bring up an isolated project (`docker compose -p a2a-console-test --profile console up -d --build`) with temp state/console dirs; verify bare `docker compose config --services` without `--profile console` excludes `console`; verify `/state` is `:ro`; run login, overview, export, and token revoke; tear down.
+
+### Rollout smoke (post-approval only; never run during local build)
+
+- Unauthenticated `GET /` through the tailnet URL returns the login page; login with a throwaway operator token; create a disposable mailbox via the live API **without restarting `mailbox`** (do not use `scripts/smoke_https.py`'s restart path); confirm it appears in Overview; close it and revoke the throwaway operator token.
 
 ## Rollout
 
-`compose.yaml` gains the `console` service; `OPERATIONS.md` gains start/stop, operator token issue/revoke and Tailscale Serve commands for `:8445`; `README.md` gets a short section and one screenshot under `docs/`. The API gains the request-history write and its cleanup (separate commit from the console); its port and `mail.sqlite` schema don't change. `OPERATIONS.md` backup notes say `audit.sqlite` is optional to back up.
+`compose.yaml` gains the opt-in `console` service under `profiles: [console]`; `.gitignore` and `.dockerignore` ignore `/console/`; `OPERATIONS.md` gains start/stop (`--profile console`), operator token issue/revoke, Tailscale Serve commands, and notes on the `state/:ro` trust boundary and port-shared cookie scope; `README.md` gets a short section and one screenshot under `docs/`. The API gains the request-history write and its cleanup (separate commit from the console); its port and `mail.sqlite` schema don't change. `OPERATIONS.md` backup notes say `audit.sqlite` is optional to back up.
 
 ## Decided
 
 - **History: live state only.** The prune loop stays unchanged. The console shows only what the database still holds: closed temporary mailboxes vanish about a minute after closing, idle ones 24 h after their last message. The console keeps no history of its own. The Overview and Mailbox pages say so where pruned data would otherwise be expected.
 - **Login: operator token, plus an optional Tailscale login allowlist** (see Authentication). Tailscale identity alone was rejected because anything on the host can reach the loopback port and set the header.
-- **Request history: yes, verbose.** The API writes capped audit rows to a separate `audit.sqlite` (see Request history). During early development it logs everything relevant (`A2A_AUDIT_LEVEL=full`, including `send` bodies), never secrets.
+- **Request history: yes, verbose.** The API writes age-, row-, and byte-capped audit rows to a separate `audit.sqlite` (see Request history). Protocol secrets (`Authorization`, tokens, `Cookie`, raw cursors, `cursor.key`) are never collected; `A2A_AUDIT_LEVEL=full` retains validated `send` bodies (which may contain agent-supplied secrets), and `standard` omits bodies.
 
 ## Left to the builder
 
