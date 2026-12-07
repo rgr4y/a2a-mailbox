@@ -1,4 +1,4 @@
-"""Claude Code hooks and stdio MCP client for the HTTP JSON API."""
+"""Claude Code and Codex hooks and stdio MCP client for the HTTP JSON API."""
 from contextlib import closing
 from http.client import HTTPConnection, HTTPSConnection, HTTPException
 import json
@@ -10,10 +10,12 @@ import sqlite3
 import stat
 import sys
 from time import monotonic
+from typing import NamedTuple
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 ID = re.compile(r'[A-Za-z0-9_-]{1,128}')
+PROFILE = re.compile(r'[A-Za-z0-9_-]{1,64}')
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 MAX_RESPONSE = 12 * 1024 * 1024
 EVENTS = ('SessionStart','UserPromptSubmit')
@@ -27,25 +29,57 @@ class Problem(Exception):
             self.result.update(status='not confirmed',idempotency_key=key)
 
 
-def selected():
-    value = os.environ.get('A2A_CLAUDE_SESSION','')
+class Session(NamedTuple):
+    """An opted-in session: the profile holding origin and token, and its local state file."""
+    profile: str
+    state: Path
+
+
+def canonical_uuid(value):
     try:
-        return value if str(UUID(value)) == value else None
+        return value if isinstance(value,str) and str(UUID(value)) == value else None
     except ValueError:
         return None
 
 
-def config_path(session):
-    return Path(os.environ.get('A2A_CONFIG_DIR',Path.home()/'.config/a2a-mailbox')) / f'{session}.json'
+def state_dir():
+    return Path(os.environ.get('A2A_STATE_DIR',Path.home()/'.local/state/a2a-mailbox'))
 
 
-def state_path(session):
-    return Path(os.environ.get('A2A_STATE_DIR',Path.home()/'.local/state/a2a-mailbox')) / f'{session}.sqlite'
+def profile_sessions_dir():
+    return state_dir()/'profiles'
+
+
+def claude_session():
+    """A2A_CLAUDE_SESSION names one session whose UUID is both its profile and its state key."""
+    if os.environ.get('A2A_PROFILE'):
+        return None
+    session = canonical_uuid(os.environ.get('A2A_CLAUDE_SESSION'))
+    return Session(session,state_dir()/f'{session}.sqlite') if session else None
+
+
+def profile_session(profile, session_id):
+    """A2A_PROFILE is shared by many sessions; each agent session ID keys its own state."""
+    session_id = canonical_uuid(session_id)
+    if not isinstance(profile,str) or PROFILE.fullmatch(profile) is None or session_id is None:
+        return None
+    return Session(profile,profile_sessions_dir()/profile/f'{session_id}.sqlite')
+
+
+def selected(agent_session_id):
+    """Select state for an MCP call; agent_session_id is the session ID Codex attaches to it."""
+    if os.environ.get('A2A_CLAUDE_SESSION'):
+        return claude_session()
+    return profile_session(os.environ.get('A2A_PROFILE'),agent_session_id)
+
+
+def config_path(profile):
+    return Path(os.environ.get('A2A_CONFIG_DIR',Path.home()/'.config/a2a-mailbox')) / f'{profile}.json'
 
 
 class Client:
-    def __init__(self, session):
-        path = config_path(session)
+    def __init__(self, profile):
+        path = config_path(profile)
         try:
             cfg = json.loads(path.read_text(encoding='utf-8'))
             url = urlsplit(cfg['origin'])
@@ -102,7 +136,7 @@ class Client:
 
 
 def state(session, *, readonly=False):
-    path = state_path(session)
+    path = session.state
     if readonly:
         return sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=0.1)
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -114,7 +148,7 @@ def state(session, *, readonly=False):
 
 
 def bindings(session):
-    if not state_path(session).is_file():
+    if not session.state.is_file():
         return []
     with closing(state(session,readonly=True)) as db:
         return db.execute('SELECT mailbox,cursor FROM bindings ORDER BY rowid').fetchall()
@@ -160,27 +194,48 @@ def confirm(session, mailbox, batch):
         return {'confirmed':True}
 
 
+def hook_sessions(session_id):
+    """Find state for the hook's session without relying on the hook's environment.
+
+    Codex starts plugin hooks without the MCP server's environment, so profile sessions are found
+    by the state file the MCP bridge created for this session ID under each profile.
+    """
+    sessions = []
+    claude = claude_session()
+    if claude is not None and claude.profile == session_id:
+        sessions.append(claude)
+    if canonical_uuid(session_id) is not None and profile_sessions_dir().is_dir():
+        for profile in sorted(profile_sessions_dir().iterdir()):
+            session = profile_session(profile.name,session_id)
+            if session is not None and session.state.is_file():
+                sessions.append(session)
+    return sessions
+
+
 def hook(event):
-    session = selected()
     name = event.get('hook_event_name')
-    if session is None or name not in EVENTS or event.get('session_id') != session:
+    if name not in EVENTS:
         return None
-    bound = bindings(session)
-    if not bound:
-        return None
-    client = Client(session)
     deadline = monotonic()+2
-    for box, cursor in bound:
-        remaining = deadline-monotonic()
-        if remaining <= 0:
-            break
+    for session in hook_sessions(event.get('session_id')):
+        bound = bindings(session)
+        if not bound:
+            continue
         try:
-            page = client.call('GET',f'/{box}/messages',after=cursor,timeout=min(0.65,remaining))
+            client = Client(session.profile)
         except Problem:
             continue
-        if page.get('items'):
-            return {'hookSpecificOutput':{'hookEventName':name,'additionalContext':
-                    'A mailbox message is waiting. Use the mailbox MCP bound and read tools to fetch it.'}}
+        for box, cursor in bound:
+            remaining = deadline-monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                page = client.call('GET',f'/{box}/messages',after=cursor,timeout=min(0.65,remaining))
+            except Problem:
+                continue
+            if page.get('items'):
+                return {'hookSpecificOutput':{'hookEventName':name,'additionalContext':
+                        'A mailbox message is waiting. Use the mailbox MCP bound and read tools to fetch it.'}}
     return None
 
 
@@ -188,7 +243,7 @@ TEXT = {'type':'string'}
 IDENTIFIER = {'type':'string','pattern':'^[A-Za-z0-9_-]{1,128}$'}
 TOOL_SPECS = {
     'doctor': ('Check configuration and authentication without writing or returning correspondence.',{},()),
-    'bound': ('List mailbox addresses bound to this Claude session.',{},()),
+    'bound': ('List mailbox addresses bound to this session.',{},()),
     'open_sticky': ('Open or resume your sticky mailbox and bind it locally.',{'key':IDENTIFIER},('key',)),
     'create_temporary': ('Create a temporary mailbox for approved peers; bind separately.',
                          {'key':IDENTIFIER,'participants':{'type':'array','items':IDENTIFIER}},('key','participants')),
@@ -206,8 +261,8 @@ TOOL_SPECS = {
 }
 
 
-def invoke(name, args):
-    session = selected()
+def invoke(name, args, agent_session_id=None):
+    session = selected(agent_session_id)
     if session is None:
         raise Problem('session_not_opted_in')
     if name not in TOOL_SPECS or not isinstance(args,dict):
@@ -228,7 +283,7 @@ def invoke(name, args):
         return {'mailboxes':[box for box,_ in bindings(session)]}
     if name == 'confirm_read':
         return confirm(session,box,args['batch'])
-    client = Client(session)
+    client = Client(session.profile)
     if name == 'doctor':
         client.call('GET',timeout=2)
         return {'ok':True,'configured':True,'authenticated':True,'reachable':True}
@@ -258,6 +313,13 @@ def invoke(name, args):
     raise Problem('invalid_arguments')
 
 
+def codex_session_id(params):
+    """Codex attaches its session ID to every tool call; other clients send none."""
+    meta = params.get('_meta')
+    turn = meta.get('x-codex-turn-metadata') if isinstance(meta,dict) else None
+    return turn.get('session_id') if isinstance(turn,dict) else None
+
+
 def rpc(req):
     if not isinstance(req,dict) or 'id' not in req:
         return None
@@ -277,7 +339,7 @@ def rpc(req):
         error = False
         try:
             params = req.get('params',{})
-            result = invoke(params.get('name'),params.get('arguments',{}))
+            result = invoke(params.get('name'),params.get('arguments',{}),codex_session_id(params))
         except Problem as exc:
             error, result = True, exc.result
         except (ValueError,OSError,sqlite3.Error,TypeError,KeyError,AttributeError):

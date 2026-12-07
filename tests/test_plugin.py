@@ -1,4 +1,4 @@
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 import importlib.util
 import json
@@ -15,6 +15,35 @@ from a2a import delivery, http, identity, registry
 from test_http import Quiet
 
 PLUGIN = Path(__file__).resolve().parents[1] / 'plugin/a2a-mailbox/bridge.py'
+
+
+@contextmanager
+def mailbox_server():
+    """Yield a temp root, a bearer token, the loopback origin and the server audit log."""
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        store = delivery.Store(root / 'server.sqlite', b'K' * 32)
+        store.install()
+        with closing(registry.connect(store.path)) as db, db:
+            identity.register(db,identity.Identity('tester','test'))
+            token = identity.issue(db,'test')
+        audit = []
+        with make_server('127.0.0.1',0,http.application(store,audit=audit.append),handler_class=Quiet) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                yield root, token, f'http://127.0.0.1:{server.server_port}', audit
+            finally:
+                server.shutdown()
+                thread.join()
+
+
+def write_profile(config, profile, origin, token):
+    config.mkdir(exist_ok=True)
+    (config / f'{profile}.json').write_text(json.dumps({'origin':origin}))
+    credential = config / f'{profile}.token'
+    credential.write_text(token)
+    credential.chmod(0o600)
 
 
 class PluginTest(unittest.TestCase):
@@ -88,3 +117,59 @@ class PluginTest(unittest.TestCase):
                 finally:
                     server.shutdown()
                     thread.join()
+
+
+    def test_codex_profile_keys_state_by_session(self):
+        with mailbox_server() as (root, token, origin, audit):
+            config = root / 'config'
+            write_profile(config,'work',origin,token)
+            env = {'PATH':os.environ['PATH'],'HOME':str(root),'A2A_CONFIG_DIR':str(config),
+                   'A2A_STATE_DIR':str(root/'state'),'A2A_ALLOW_LOOPBACK_TEST':'1'}
+            hook_env = dict(env)
+            env['A2A_PROFILE'] = 'work'
+            first, second = str(uuid4()), str(uuid4())
+
+            def run(mode, payload, environment=env):
+                return subprocess.run([sys.executable,str(PLUGIN),mode],input=payload,
+                                      capture_output=True,text=True,env=environment,check=True).stdout
+
+            def call(name, session=None, **arguments):
+                params = {'name':name,'arguments':arguments}
+                if session is not None:
+                    params['_meta'] = {'x-codex-turn-metadata':{'session_id':session,'turn_id':str(uuid4())}}
+                req = {'jsonrpc':'2.0','id':1,'method':'tools/call','params':params}
+                reply = json.loads(run('mcp',json.dumps(req)+'\n'))['result']
+                return json.loads(reply['content'][0]['text'])
+
+            def hook(session, name='UserPromptSubmit'):
+                return run('hook',json.dumps({'session_id':session,'hook_event_name':name}),hook_env)
+
+            self.assertEqual(call('doctor')['code'],'session_not_opted_in')
+            self.assertEqual(call('doctor',session=first.upper())['code'],'session_not_opted_in')
+            self.assertEqual(audit,[])
+            self.assertTrue(call('doctor',session=first)['ok'])
+            box = call('open_sticky',session=first,key='open')['id']
+            self.assertEqual(call('bound',session=first)['mailboxes'],[box])
+            self.assertEqual(call('bound',session=second)['mailboxes'],[])
+            self.assertEqual(call('read',session=second,mailbox=box)['code'],'mailbox_not_bound')
+            sent = call('send',session=first,mailbox=box,key='send',text='PRIVATE BODY')
+
+            bell = hook(first)
+            self.assertIn('MCP',bell)
+            self.assertNotIn('PRIVATE BODY',bell)
+            self.assertIn('MCP',hook(first,'SessionStart'))
+            self.assertEqual(hook(second),'')
+            self.assertEqual(hook(first,'Stop'),'')
+
+            batch = call('read',session=first,mailbox=box)
+            self.assertEqual(batch['items'][0],sent)
+            self.assertIn('MCP',hook(first))
+            self.assertTrue(call('confirm_read',session=first,mailbox=box,batch=batch['batch'])['confirmed'])
+            self.assertEqual(call('read',session=first,mailbox=box)['items'],[])
+            self.assertEqual(hook(first),'')
+
+            env['A2A_CLAUDE_SESSION'] = first
+            self.assertEqual(call('bound',session=first)['code'],'session_not_opted_in')
+            del env['A2A_CLAUDE_SESSION']
+            env['A2A_PROFILE'] = '../work'
+            self.assertEqual(call('bound',session=first)['code'],'session_not_opted_in')
