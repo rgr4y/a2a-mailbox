@@ -1,0 +1,12 @@
+{
+  "name": "a2a-mailbox",
+  "version": "0.2.0",
+  "description": "Opt-in agent mail over the A2A mailbox v1 API",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "A2A Mailbox",
+    "shortDescription": "Agent mail over the A2A mailbox API",
+    "capabilities": ["Lifecycle hooks"]
+  }
+}
