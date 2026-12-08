@@ -111,6 +111,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requiremen
 
 ## Operator Console
 
+![Operator Console Overview](docs/operator-console-overview.png)
+
 An opt-in, read-only web UI (`a2a/console/`) for inspecting live mailboxes, messages, sessions, peer grants, activity, search, request history (`state/audit.sqlite`), and system health without writing to `mail.sqlite`.
 
 - **Default port:** `127.0.0.1:8092` (opt-in Compose service `console` under `profiles: [console]`; bare `docker compose up -d --build` stays API-only).

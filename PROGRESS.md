@@ -26,3 +26,29 @@
 - Outcome: reviewed `6656401` (`docs/superpowers/specs/2026-12-07-operator-console-design.md`) against `e5fa4ae`, recorded six findings in `docs/superpowers/specs/2026-12-07-operator-console-review.md`, and revised the spec before implementation.
 - Key spec updates: per-query wall-clock deadline (`set_progress_handler`, 150 ms) and bounded-batch NDJSON export; clarified `audit.sqlite` secret boundary (`full` retains validated `send` bodies which may contain agent-supplied secrets), removed raw `?q=` from console logs, and added `A2A_AUDIT_MAX_BYTES` (256 MiB) with `auto_vacuum=INCREMENTAL`; dropped `/api/changes` for v1 in favor of polling the active view; specified login rate-limit keying behind Tailscale Serve plus a global cap, port-shared cookie scope, `./state:/state:ro` read-trust boundary, and `/console/` in `.gitignore`/`.dockerignore`; made `console` opt-in under `profiles: [console]`; split pre-handoff verification (single shared 100k-message DB contention test + disposable Compose check) from post-approval rollout smoke; defined total ordering `(timestamp, event_kind, native_key)` for Activity keyset pagination.
 - Not built and not verified: implementation has not started; nothing pushed or deployed.
+
+## 2026-12-07 — Operator console implementation (`operator-console` branch)
+
+- **Outcome:** Implemented the read-only A2A mailbox operator console and capped request audit store in worktree `~/workspace/a2a-operator-console` (branch `operator-console`, off `operator-console-spec` `51078f0`). Not pushed, not merged, lenny untouched.
+- **Commits:**
+  - `21ba8e4` — frontend tooling (`package.json`, `eslint.config.js`), vendored SIL OFL fonts (`PressStart2P`, `VT323`), and template-only `a2a/console/public/index.html`.
+  - `f93a678` — capped request audit store (`a2a/audit.py`, `state/audit.sqlite`, `A2A_AUDIT_LEVEL=full` default, day/row/byte caps, `a2a/http.py` + `a2a/service.py` hooks, `tests/test_audit.py`).
+  - `10cfc6f` — operator token CLI (`python -m a2a.console issue/revoke`), HMAC session cookies, Tailscale allowlist, sliding-window login rate limits, and secret-safe JSON logger (`a2a/console/auth.py`, `a2a/console/log.py`, `a2a/console/__main__.py`, `tests/test_console_auth.py`).
+  - `43af19c` — Crackware & Plain themes, 3 densities, hostile badges, sparkline bar levels, and reduced-motion-safe effects (`a2a/console/public/styles.css`).
+  - `c71d81a` — read-only SQLite layer (`mode=ro`, `PRAGMA query_only=1`, 150 ms progress-handler deadline), derived queries with bounded scans, batched NDJSON export, and 100k-message contention tests (`a2a/console/db.py`, `a2a/console/queries.py`, `tests/test_console_queries.py`).
+  - `3bf8f6f` — console WSGI app, all `/api/*` endpoints (no `/api/changes`), security headers, static serving, and HTTP tests (`a2a/console/app.py`, `tests/test_console_http.py`).
+  - `a897e69` — template-cloning frontend (`a2a/console/public/app.js`) with hostile-text `⟨U+XXXX⟩` escaping, depth/length payload bounds, active-view polling, keyboard shortcuts, and opt-in procedural WebAudio chiptune.
+  - `d2369ab` — `Dockerfile` `A2A_BUILD` arg, opt-in `compose.yaml` `profiles: [console]`, `.gitignore`/`.dockerignore` updates, and `OPERATIONS.md` + `README.md` docs.
+  - Final commit — `tests/test_console_browser.py` (headless Chromium hostile-content E2E + theme/density/reduced-motion screenshots), `docs/operator-console-overview.png`, `README.md` screenshot link, and this `PROGRESS.md` entry.
+- **Verification run:**
+  - `uv run --with playwright --with-requirements requirements.txt --with-requirements requirements-test.txt python3 -m unittest discover -s tests` (all tests including audit, auth, 100k-msg contention, HTTP, and Chromium hostile-content E2E).
+  - `uv run --with-requirements requirements.txt --with-requirements requirements-test.txt python3 -m unittest discover -s contract/v1`.
+  - `npm run lint` (0 errors, 0 warnings).
+  - Layout greps (`<style|style=|\son[a-z]+=` and `innerHTML|insertAdjacentHTML|createElement` on `a2a/console/public/`) — clean.
+  - `docker compose config --services` (API-only `mailbox`) and `docker compose --profile console config --services` (`mailbox` + `console`).
+  - Disposable Compose smoke (`a2a-console-test`): verified `/state` is `:ro` inside `console`, `issue`, `POST /login`, `GET /api/overview`, `GET /api/system`, `revoke` → `401`, and full teardown.
+  - `gitleaks` scan on commits and working tree.
+- **Deferred / human review:**
+  - Visual review of `docs/operator-console-overview.png`, Crackware/Plain themes, and fonts (Rob noted he may swap fonts later).
+  - Interactive keyboard shortcuts and WebAudio chiptune in a live browser.
+  - Review of `OPERATIONS.md` and live deploy/rollout smoke on lenny (deferred until Rob approves).
