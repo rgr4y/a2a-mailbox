@@ -49,12 +49,10 @@ STATUS_TEXT = {
 
 MAX_LOGIN_BODY = 4096
 DEFAULT_UI_PREFS = {
-    'theme': 'crackware',
     'density': 'comfortable',
     'poll_s': 10,
     'effects': True,
     'sound': False,
-    'marquee': False,
 }
 
 MAILBOX_ITEM_RE = re.compile(r'^/api/mailboxes/([^/]+)$')

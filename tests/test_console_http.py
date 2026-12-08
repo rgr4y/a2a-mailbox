@@ -329,6 +329,18 @@ class ConsoleHttpTest(unittest.TestCase):
         self.assertIn('text/event-stream', h['content-type'])
         self.assertIn(b'data: ok', body)
 
+    def test_ui_defaults_drop_retired_theme_keys(self):
+        app = console_app.application(
+            state_dir=self.state_dir,
+            console_dir=self.console_dir,
+            config={'origin': self.origin, 'defaults': {'theme': 'crackware', 'marquee': True, 'density': 'compact', 'effects': False}},
+            logger=self.logger,
+        )
+        _, hdrs, _ = self._login(app=app)
+        st, _, body = call_wsgi(app, 'GET', '/api/overview', headers={'Cookie': self._cookie_from(hdrs)})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)['defaults'], {'density': 'compact', 'poll_s': 10, 'effects': False, 'sound': False})
+
 
 if __name__ == '__main__':
     unittest.main()

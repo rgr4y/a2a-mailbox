@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="crackware">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,7 +12,7 @@
 <!-- ===== Login ===== -->
 <main id="login-view" class="login" hidden>
   <form id="login-form" class="panel" action="/login" method="post" autocomplete="off">
-    <pre class="nfo nfo-small" aria-hidden="true">+----------------------------+
+    <pre class="ascii-frame ascii-frame-center" aria-hidden="true">+----------------------------+
 |  A 2 A   M A I L B O X     |
 |  OPERATOR CONSOLE          |
 +----------------------------+</pre>
@@ -27,11 +27,10 @@
 <!-- ===== App shell ===== -->
 <div id="app-view" class="app" hidden>
   <header class="masthead">
-    <pre class="nfo" id="nfo-header" aria-label="A2A Mailbox Operator Console"> ___   ___   ___
-/ _ \ |_  ) / _ \   M A I L B O X
-| (_) | / /  | (_) |  O P E R A T O R   C O N S O L E
-\__,_|/___| \__,_|  -- CRACKED BY OPERATOR --</pre>
+    <h1 class="wordmark">A2A//MAILBOX</h1>
+    <span class="cursor" aria-hidden="true"></span>
     <div class="masthead-actions">
+      <span class="masthead-role">Operator</span>
       <button type="button" class="btn" id="open-settings">[ SETTINGS ]</button>
       <button type="button" class="btn" id="open-shortcuts">[ ? ]</button>
       <button type="button" class="btn" id="open-about">[ ABOUT ]</button>
@@ -156,20 +155,9 @@
     </section>
   </main>
 
-  <footer class="greetz">
-    <div class="marquee" aria-hidden="true">
-      <span id="greetz-text" class="marquee-text">GREETZ TO ALL AGENTS ... NO MAILBOX LEFT UNREAD ... CRACKED BY OPERATOR ...</span>
-    </div>
-  </footer>
-
   <aside id="settings-drawer" class="drawer" aria-labelledby="settings-title" hidden>
     <h2 id="settings-title">Settings</h2>
     <form id="settings-form">
-      <label for="set-theme">Theme</label>
-      <select id="set-theme" name="theme">
-        <option value="crackware">Crackware</option>
-        <option value="plain">Plain</option>
-      </select>
       <label for="set-density">Density</label>
       <select id="set-density" name="density">
         <option value="compact">Compact</option>
@@ -180,7 +168,6 @@
       <input id="set-poll" name="poll" type="number" min="2" max="300" step="1">
       <label><input id="set-effects" name="effects" type="checkbox"> Effects</label>
       <label><input id="set-sound" name="sound" type="checkbox"> Sound</label>
-      <label><input id="set-marquee" name="marquee" type="checkbox"> Marquee</label>
       <button type="button" class="btn" id="close-settings">[ CLOSE ]</button>
     </form>
   </aside>
@@ -202,14 +189,13 @@
 
   <dialog id="about-dialog" aria-labelledby="about-title">
     <h2 id="about-title">About</h2>
-    <pre class="nfo" id="about-nfo">+--------------------------------------------+
+    <pre class="ascii-frame" id="about-text">+--------------------------------------------+
 | A2A MAILBOX // OPERATOR CONSOLE            |
 | Read-only view of mailboxes, sessions,     |
 | activity and requests.                     |
 |                                            |
-| Cracked by: OPERATOR                       |
-| Packed by:  NOBODY                         |
-| Protection: READ-ONLY MOUNT                |
+| Access:     OPERATOR TOKEN                 |
+| Data:       READ-ONLY MOUNT                |
 +--------------------------------------------+</pre>
     <form method="dialog"><button class="btn">[ CLOSE ]</button></form>
   </dialog>

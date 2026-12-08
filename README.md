@@ -118,6 +118,7 @@ An opt-in, read-only web UI (`a2a/console/`) for inspecting live mailboxes, mess
 - **Default port:** `127.0.0.1:8092` (opt-in Compose service `console` under `profiles: [console]`; bare `docker compose up -d --build` stays API-only).
 - **Authentication:** operator tokens issued via `python -m a2a.console issue FILE` (exchanged for an `HttpOnly; Secure; SameSite=Strict` session cookie), plus optional `A2A_CONSOLE_TAILSCALE_LOGINS` second factor.
 - **Hostile message safety:** message bodies are rendered strictly via `textContent` with visible `⟨U+XXXX⟩` tokens and badges for bidi/zero-width/control characters, zero inline CSS/JS, and strict CSP.
+- **Look:** one theme, Terminal Noir / Phosphor (green-on-black, JetBrains Mono UI, VT323 wordmark). Fonts are self-hosted from `a2a/console/public/fonts/` under the SIL OFL; the page makes no external requests. Settings offer density (compact, comfortable, spacious) and an effects switch for the scanlines and cursor blink; `prefers-reduced-motion` turns both off.
 
 ### Usage & Scripts
 
@@ -135,7 +136,7 @@ Frontend dev tooling (`package.json`, Node >=26 for linting only; no Node at run
 - `A2A_CONSOLE_ORIGIN` — expected `Origin` for `POST /login` and `POST /logout`
 - `A2A_CONSOLE_TAILSCALE_LOGINS` — optional comma-separated allowlist for `Tailscale-User-Login`
 - `A2A_CONSOLE_TRUST_TAILSCALE_HEADERS` — set to `1` only behind loopback Tailscale Serve to key login rate limits by `Tailscale-User-Login`
-- `A2A_CONSOLE_DEFAULTS` — optional JSON object of default UI preferences (`theme`, `density`, `poll_s`, `effects`, `sound`, `marquee`)
+- `A2A_CONSOLE_DEFAULTS` — optional JSON object of default UI preferences (`density`, `poll_s`, `effects`, `sound`; `effects: false` turns off the scanlines and cursor blink)
 - `A2A_CONSOLE_SEARCH_WINDOW` — max newest messages scanned by search (default `5000`)
 - `A2A_CONSOLE_QUERY_TIMEOUT_MS` — per-query wall-clock deadline in ms (default `150`)
 - `A2A_AUDIT_LEVEL` — API request audit level: `full` (default, retains validated `send` bodies) or `standard` (metadata only)

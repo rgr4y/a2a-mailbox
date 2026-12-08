@@ -7,13 +7,10 @@
   const MAX_PAYLOAD_CHARS = 16384;
 
   const DEFAULT_PREFS = {
-    theme: "crackware",
     density: "comfortable",
     poll: 10,
     effects: true,
-    effectsMode: "chrome",
     sound: false,
-    marquee: false,
     timeMode: "relative",
     idMode: "short",
   };
@@ -230,12 +227,22 @@
     }
   }
 
+  // Only known keys survive, so stale prefs (e.g. a retired theme) are dropped.
+  function knownPrefs(obj) {
+    const out = {};
+    if (obj && typeof obj === "object") {
+      Object.keys(DEFAULT_PREFS).forEach(function (k) {
+        if (Object.prototype.hasOwnProperty.call(obj, k)) {
+          out[k] = obj[k];
+        }
+      });
+    }
+    return out;
+  }
+
   function loadPrefs(serverDefaults) {
     const merged = Object.assign({}, DEFAULT_PREFS);
     if (serverDefaults && typeof serverDefaults === "object") {
-      if (serverDefaults.theme) {
-        merged.theme = serverDefaults.theme;
-      }
       if (serverDefaults.density) {
         merged.density = serverDefaults.density;
       }
@@ -248,22 +255,17 @@
       if (typeof serverDefaults.sound === "boolean") {
         merged.sound = serverDefaults.sound;
       }
-      if (typeof serverDefaults.marquee === "boolean") {
-        merged.marquee = serverDefaults.marquee;
-      }
     }
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        Object.assign(merged, JSON.parse(saved));
+        Object.assign(merged, knownPrefs(JSON.parse(saved)));
       }
     } catch {
       // ignore storage errors
     }
     const overlay = decodeViewParam();
-    if (overlay && typeof overlay === "object") {
-      Object.assign(merged, overlay);
-    }
+    Object.assign(merged, knownPrefs(overlay));
     state.prefs = merged;
     applyPrefs();
   }
@@ -278,20 +280,9 @@
 
   function applyPrefs() {
     const root = document.documentElement;
-    root.setAttribute("data-theme", state.prefs.theme === "plain" ? "plain" : "crackware");
     root.setAttribute("data-density", state.prefs.density || "comfortable");
-    const fx = state.prefs.effects ? (state.prefs.effectsMode || "chrome") : "off";
-    root.setAttribute("data-effects", fx);
+    root.setAttribute("data-effects", state.prefs.effects ? "on" : "off");
 
-    const greetz = document.querySelector(".greetz");
-    if (greetz) {
-      greetz.hidden = !state.prefs.marquee;
-    }
-
-    const themeEl = $("set-theme");
-    if (themeEl) {
-      themeEl.value = state.prefs.theme;
-    }
     const densityEl = $("set-density");
     if (densityEl) {
       densityEl.value = state.prefs.density;
@@ -307,10 +298,6 @@
     const soundEl = $("set-sound");
     if (soundEl) {
       soundEl.checked = Boolean(state.prefs.sound);
-    }
-    const marqueeEl = $("set-marquee");
-    if (marqueeEl) {
-      marqueeEl.checked = Boolean(state.prefs.marquee);
     }
 
     if (state.prefs.sound && state.authed) {
@@ -444,7 +431,11 @@
     link.textContent = shortId(box.id);
     link.title = box.id;
     link.href = "#/mailbox/" + encodeURIComponent(box.id);
-    frag.querySelector(".mailbox-state").textContent = box.state || "--";
+    const stateCell = frag.querySelector(".mailbox-state");
+    stateCell.textContent = box.state || "--";
+    if (box.state) {
+      stateCell.dataset.state = box.state;
+    }
     const names = (box.participants || []).map(function (p) {
       return p.session;
     });
@@ -453,6 +444,14 @@
       String(box.messages || 0) + (box.unacked ? " (" + box.unacked + " unacked)" : "");
     setTimeEl(frag.querySelector(".mailbox-last"), box.last_activity_at || box.created_at);
     return frag;
+  }
+
+  // Credential-based session state: any live credential wins over revoked ones.
+  function sessionState(s) {
+    if (s.active_credentials > 0) {
+      return "active";
+    }
+    return s.revoked_credentials > 0 ? "revoked" : "none";
   }
 
   async function loadOverview() {
@@ -614,7 +613,9 @@
     (sessData.items || []).forEach(function (s) {
       const frag = cloneTemplate("tpl-session-row");
       frag.querySelector(".session-name").textContent = s.id + " (" + s.agent + ")";
-      frag.querySelector(".session-status").textContent =
+      const statusCell = frag.querySelector(".session-status");
+      statusCell.dataset.state = sessionState(s);
+      statusCell.textContent =
         "creds:" + s.active_credentials + " boxes:" + s.live_mailboxes + " sent:" + s.messages_sent;
       frag.querySelector(".session-created").textContent =
         s.sticky_mailbox ? shortId(s.sticky_mailbox) : "--";
@@ -786,7 +787,11 @@
       frag.querySelector(".request-method").textContent = req.replayed ? "REPLAY" : "API";
       frag.querySelector(".request-route").textContent =
         req.action + (req.target ? " " + shortId(req.target) : "");
-      frag.querySelector(".request-status").textContent = String(req.status);
+      const statusCell = frag.querySelector(".request-status");
+      statusCell.textContent = String(req.status);
+      if (Number.isInteger(req.status)) {
+        statusCell.dataset.code = String(Math.floor(req.status / 100));
+      }
       frag.querySelector(".request-session").textContent = req.actor || "--";
       frag.querySelector(".request-ms").textContent = String(req.duration_ms);
       tbody.appendChild(frag);
@@ -1071,12 +1076,10 @@
     });
 
     $("settings-form").addEventListener("change", function () {
-      state.prefs.theme = $("set-theme").value;
       state.prefs.density = $("set-density").value;
       state.prefs.poll = Number($("set-poll").value) || 10;
       state.prefs.effects = $("set-effects").checked;
       state.prefs.sound = $("set-sound").checked;
-      state.prefs.marquee = $("set-marquee").checked;
       savePrefs();
       applyPrefs();
       startPolling();

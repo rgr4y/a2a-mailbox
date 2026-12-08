@@ -98,6 +98,19 @@ class ConsoleBrowserTest(unittest.TestCase):
             'result_id': self.msg['id'],
             'body': json.dumps({'text': 'audit entry'}),
         })
+        audit_store.record({
+            'at': now_ms + 2000,
+            'actor': 'bob',
+            'credential': 'b' * 16,
+            'action': 'read',
+            'target': self.box['id'],
+            'status': 403,
+            'duration_ms': 2,
+            'req_bytes': 64,
+            'resp_bytes': 96,
+            'replayed': 0,
+            'body': json.dumps({'text': 'denied'}),
+        })
 
         self.token_file = root / 'op.token'
         auth.issue_operator(self.console_dir, self.token_file, label='rob')
@@ -153,6 +166,19 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.wait_for_selector('#app-view:not([hidden])')
             page.wait_for_selector('#overview-mailboxes tr')
 
+            # Single Phosphor theme: JetBrains Mono is the body font and is self-hosted
+            body_font = page.evaluate('getComputedStyle(document.body).fontFamily')
+            self.assertTrue(body_font.startswith('"JetBrains Mono"'), body_font)
+            loaded = page.evaluate(
+                "async () => { await document.fonts.ready; return [...document.fonts]"
+                ".filter(f => f.family.replace(/\"/g, '') === 'JetBrains Mono' && f.status === 'loaded')"
+                ".map(f => f.weight); }"
+            )
+            self.assertIn('400', loaded)
+            self.assertFalse(page.evaluate("document.documentElement.hasAttribute('data-theme')"))
+            state_cell = page.locator('#overview-mailboxes .mailbox-state').first
+            self.assertEqual(state_cell.get_attribute('data-state'), state_cell.text_content())
+
             # Optionally save canonical overview screenshot for docs/
             save_overview = os.environ.get('A2A_SAVE_OVERVIEW_PNG')
             if save_overview:
@@ -185,6 +211,10 @@ class ConsoleBrowserTest(unittest.TestCase):
             ]:
                 page.goto(f'{self.base_url}/{route}', wait_until='domcontentloaded')
                 page.wait_for_selector(sel)
+                if route == '#/requests':
+                    denied = page.locator('#requests-list .request-status[data-code="4"]')
+                    self.assertEqual(denied.count(), 1)
+                    self.assertEqual(denied.text_content(), '403')
 
             # Search page
             page.goto(f'{self.base_url}/#/search', wait_until='domcontentloaded')
@@ -192,22 +222,17 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.click('#search-form button[type="submit"]')
             page.wait_for_selector('.search-hit')
 
-            # Screenshot matrix: 2 themes x 3 densities x 2 reduced-motion modes
+            # Screenshot matrix: 3 densities x 2 reduced-motion modes
             shot_dir = Path(self.tmp.name) / 'shots'
             shot_dir.mkdir()
             page.goto(f'{self.base_url}/#/overview', wait_until='domcontentloaded')
             for motion in ('no-preference', 'reduce'):
                 page.emulate_media(reduced_motion=motion)
-                for theme in ('crackware', 'plain'):
-                    for density in ('compact', 'comfortable', 'spacious'):
-                        page.evaluate(
-                            "([t, d]) => { document.documentElement.setAttribute('data-theme', t); "
-                            "document.documentElement.setAttribute('data-density', d); }",
-                            [theme, density],
-                        )
-                        out = shot_dir / f'overview-{theme}-{density}-{motion}.png'
-                        page.screenshot(path=str(out))
-                        self.assertGreater(out.stat().st_size, 1000)
+                for density in ('compact', 'comfortable', 'spacious'):
+                    page.evaluate("d => document.documentElement.setAttribute('data-density', d)", density)
+                    out = shot_dir / f'overview-{density}-{motion}.png'
+                    page.screenshot(path=str(out))
+                    self.assertGreater(out.stat().st_size, 1000)
 
             browser.close()
 
