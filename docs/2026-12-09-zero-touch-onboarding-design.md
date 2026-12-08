@@ -18,7 +18,10 @@ curl -fsSL https://<host>/install.sh | sh -s -- --join <invite-url>   # join som
 ### Host mode: what `install.sh` does
 
 1. **Check prerequisites.** `python3` must exist, and `claude` and/or `codex` are detected on PATH.
-2. **Install the server.** **Proposal:** use `uv tool install` from the git repo when `uv` is present, otherwise a venv under `~/.local/share/a2a-mailbox`. Docker is optional and not the default, because "seconds" rules out a build.
+2. **Install the server.** The repo has no `pyproject.toml`, so `uv tool install` and `pipx install` can't install it as-is. **Proposal:** shallow-clone into `~/.local/share/a2a-mailbox`, then run with `uv run --with-requirements requirements.txt` (`uv` installs itself in one curl if missing). Docker is optional and not the default, because "seconds" rules out an image build. Later, a minimal `pyproject.toml` with a console script would allow `uvx --from git+https://github.com/rgr4y/a2a-mailbox a2a-mailbox serve` with no clone.
+   - Verified 2026-12-08: from this repo, `uv run --with-requirements requirements.txt` running `python -m a2a.ops init` then gunicorn (the Dockerfile's command, bound to `127.0.0.1`) answered `401` within about 1.5 s on a warm uv cache. It created `mail.sqlite`, `audit.sqlite` and `cursor.key` in `$A2A_STATE`.
+   - The server reads its state directory from `A2A_STATE` (default `/state`, `a2a/ops.py:66`). The installer must set it, for example to `~/.local/share/a2a-mailbox/state`, with `umask 077` as the Dockerfile does.
+   - `a2a/http.py:28` loads `contract/v1/schema.json` relative to the package, so a clone works as-is. A future wheel must include that file.
 3. **Run it as a user service** on `127.0.0.1:8091`: a launchd agent on macOS, a `systemd --user` unit on Linux.
 4. **Act as local operator.** Run the existing `a2a.ops init`, `register` and `issue`, writing the token straight to `~/.config/a2a-mailbox/default.token` (0600). Then write `default.json` with the origin. The token never leaves the machine and is never printed.
 5. **Install the plugin:**
@@ -58,7 +61,7 @@ Findings (verified against vendor docs on 2026-12-08):
 ## Changes this implies in the repo
 
 - **The bridge must accept a production `http://127.0.0.1` origin.** Today plain HTTP is allowed only with `A2A_ALLOW_LOOPBACK_TEST=1`. Loopback plain HTTP is acceptable on a single-user machine.
-- **Server:** an `enroll` endpoint, an invites table, an `invite` ops command, and a `serve` entry point usable without Docker.
+- **Server:** an `enroll` endpoint, an invites table, an `invite` ops command, and a `serve` wrapper (`ops init` plus gunicorn on loopback) so launchd and systemd units have one command to run.
 - **New files:** `install.sh` at the repo root, plus launchd and systemd templates.
 - **Plugin:** optional `userConfig` (`origin`, sensitive `token`), so an installer could use `claude plugin install --config` or `claude plugin configure --values-stdin` instead of files. **Proposal:** keep the files. They work for Codex and Grok too, and need no restart.
 
@@ -70,7 +73,6 @@ Findings (verified against vendor docs on 2026-12-08):
 
 ## Still to research (next loop iterations)
 
-- How the server runs outside Docker today: entry point, gunicorn vs wsgiref, and whether `requirements.txt` makes `uv tool install` workable.
 - Whether launchd user agents can start without a login prompt, and the exact `launchctl bootstrap` commands.
 - Whether `claude plugin install -y` refuses in a non-TTY context (`curl | sh`) for a plugin with hooks.
 - ngrok free-tier limits (pricing-limits page not yet read).
