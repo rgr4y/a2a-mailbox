@@ -6,10 +6,12 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
-from time import time_ns
+from time import monotonic, time_ns
+import traceback
 from urllib.parse import parse_qs
 
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
 
 from . import delivery, identity, registry
 
@@ -29,8 +31,22 @@ VALIDATORS = {name: Draft202012Validator({**SCHEMA, '$ref': f'#/$defs/{name}'})
 LOG = logging.getLogger('a2a.audit')
 
 
-def invalid():
-    return delivery.Error(400, 'invalid_request')
+class Rejected(delivery.Error):
+    """A delivery.Error that also says which validation step refused the request."""
+    def __init__(self, status, code, detail):
+        super().__init__(status, code)
+        self.detail = detail
+
+
+def invalid(detail):
+    return Rejected(400, 'invalid_request', detail)
+
+
+def check(name, data, fail):
+    bad = best_match(VALIDATORS[name].iter_errors(data))
+    if bad is not None:
+        # Schema path only: it comes from the contract, never from client input.
+        raise fail(name + '/' + '/'.join(str(part) for part in bad.absolute_schema_path))
 
 
 def pairs(values):
@@ -47,25 +63,25 @@ def constant(_):
 def inputs(env, schema):
     query = env.get('QUERY_STRING','')
     if schema is None:
-        code = delivery.Error(400,'invalid_cursor')
+        def code(detail):
+            return Rejected(400,'invalid_cursor',detail)
         if len(query) > 3078:
-            raise code
+            raise code('query_length')
         try:
             fields = parse_qs(query, strict_parsing=True, keep_blank_values=True, max_num_fields=1)
         except ValueError:
-            raise code from None
+            raise code('query_syntax') from None
         data = {k:v[0] for k,v in fields.items()}
-        if not VALIDATORS['PageQuery'].is_valid(data):
-            raise code
+        check('PageQuery',data,code)
         return {'after':data.get('after')}
     if query:
-        raise invalid()
+        raise invalid('query_not_allowed')
     key = env.get('HTTP_IDEMPOTENCY_KEY','')
     if not identity.IDENTIFIER.fullmatch(key):
-        raise invalid()
+        raise invalid('idempotency_key')
     length = env.get('CONTENT_LENGTH') or '0'
     if re.fullmatch(r'[0-9]{1,10}',length) is None:
-        raise invalid()
+        raise invalid('content_length')
     length = int(length)
     if length > MAX_BODY:
         raise delivery.Error(413,'payload_too_large')
@@ -74,18 +90,17 @@ def inputs(env, schema):
             raise delivery.Error(415,'unsupported_media_type')
         raw = env['wsgi.input'].read(length)
         if len(raw) != length:
-            raise invalid()
+            raise invalid('body_truncated')
         try:
             data = json.loads(raw.decode('utf-8'),object_pairs_hook=pairs,parse_constant=constant)
             json.dumps(data,ensure_ascii=False,allow_nan=False).encode('utf-8')
         except (ValueError, UnicodeError, RecursionError):
-            raise invalid() from None
+            raise invalid('body_json') from None
     elif schema == 'Empty':
         data = {}
     else:
-        raise invalid()
-    if not VALIDATORS[schema].is_valid(data):
-        raise invalid()
+        raise invalid('body_required')
+    check(schema,data,invalid)
     return {'key':key,'body':data}
 
 
@@ -97,9 +112,31 @@ def log_event(event):
     LOG.info('%s',json.dumps(event,separators=(',',':')))
 
 
-def application(store, *, clock=clock_ms, audit=log_event):
+def request_bytes(env):
+    length = env.get('CONTENT_LENGTH') or ''
+    return int(length) if re.fullmatch(r'[0-9]{1,10}',length) else 0
+
+
+def replay_exists(db, actor, action, target, message, key):
+    if action == 'open':
+        return db.execute('SELECT 1 FROM create_keys WHERE caller=? AND key=?',(actor,key)).fetchone() is not None
+    return db.execute('SELECT 1 FROM write_results WHERE mailbox=? AND caller=? AND action=? AND target=? AND key=?',
+                      (target,actor,action,message or '',key)).fetchone() is not None
+
+
+def log_failure(e):
+    # Class and frames only: exception messages may echo client input.
+    LOG.error('internal error %s\n%s',type(e).__name__,''.join(traceback.format_tb(e.__traceback__)))
+
+
+def application(store, *, clock=clock_ms, audit=log_event, audit_store=None):
     def handle(env, start_response):
-        actor = target = None
+        started = monotonic()
+        at = clock()
+        actor = target = message = credential = detail = None
+        args = parse_error = None
+        cursor_seq = None
+        existed = False
         action = 'unknown'
         try:
             for method,pattern,mapped,schema in ROUTES:
@@ -110,9 +147,14 @@ def application(store, *, clock=clock_ms, audit=log_event):
                     message = ids[1] if len(ids) == 2 else None
                     break
             else:
+                detail = 'route'
                 raise delivery.missing()
             with closing(registry.connect(store.path)) as db:
                 auth = env.get('HTTP_AUTHORIZATION')
+                if token := identity.AUTHORIZATION.fullmatch(auth or ''):
+                    digest = identity.digest(token[1])
+                    if db.execute('SELECT 1 FROM credentials WHERE digest=?',(digest,)).fetchone():
+                        credential = digest.hex()
                 caller = identity.authenticate(db,auth)
                 if caller is None:
                     raise delivery.Error(401,'unauthenticated')
@@ -132,19 +174,49 @@ def application(store, *, clock=clock_ms, audit=log_event):
                         if target is not None and registry.get_active(db,actor,target,now) is None:
                             raise delivery.missing()
                         raise parse_error
+                    if schema is None and args['after'] is not None:
+                        try:
+                            cursor_seq = store.position(actor,action,target,args['after'])
+                        except delivery.Error:
+                            pass
+                    elif schema is not None:
+                        existed = replay_exists(db,actor,action,target,message,args['key'])
                     status, result = store.run(db,actor,action,now,mailbox=target,message=message,**args)
                     if action == 'open':
                         target = result['id']
         except delivery.Error as e:
             status, result = e.status, {'code':e.code}
+            detail = getattr(e,'detail',None) or detail or e.code
         except sqlite3.OperationalError as e:
             busy = (e.sqlite_errorcode & 0xff) in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)
             status, result = (503,{'code':'unavailable'}) if busy else (500,{'code':'internal_error'})
-        except Exception:
+            detail = e.sqlite_errorname
+            if not busy:
+                log_failure(e)
+        except Exception as e:
             # Never log client input, database errors, or exception data here.
             status, result = 500, {'code':'internal_error'}
+            detail = type(e).__name__
+            log_failure(e)
         audit({'actor':actor,'action':action,'target':target,'outcome':str(status)})
         payload = delivery.canonical(result).encode('ascii')
+        if audit_store is not None:
+            ok = status < 400
+            validated = args is not None and parse_error is None
+            audit_store.record({
+                'at':at,'actor':actor,'credential':credential,'action':action,'target':target,
+                'status':status,'code':result.get('code'),
+                'duration_ms':round((monotonic() - started) * 1000),
+                'req_bytes':request_bytes(env),'resp_bytes':len(payload),
+                'user_agent':env.get('HTTP_USER_AGENT','')[:200] or None,
+                'idempotency_key':args['key'] if validated and 'key' in args else None,
+                'replayed':int(existed and ok),'cursor_seq':cursor_seq,
+                'result_id':(result.get('id') or result.get('message_id')) if ok else None,
+                'participants':json.dumps(args['body'].get('participants',[])) if validated and action == 'open' else None,
+                'items':len(result['items']) if ok and 'items' in result else None,
+                'detail':detail,
+                'body':delivery.canonical(args['body']) if validated and action == 'send' and audit_store.level == 'full' else None,
+            })
         start_response(f'{status} {HTTPStatus(status).phrase}',[
             ('Content-Type','application/json'),('Content-Length',str(len(payload))),
             ('Cache-Control','no-store')])
