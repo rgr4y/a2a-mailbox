@@ -88,3 +88,29 @@
 - **Files:** `plugin/a2a-mailbox/bridge.py`, `tests/test_plugin.py` (`test_claude_session_id_keys_state_with_default_profile`, fails without the change), `README.md`, `plugin/a2a-mailbox/README.md`.
 - **Verified:** full `tests` discover via uv (88 OK, 1 skipped); the README's doctor command selects a session (`invalid_configuration` with an empty config dir).
 - **Not verified / follow-up:** not tried in a live Desktop session (installed plugin is still the `e5fa4ae` cache; needs push and reinstall). Rob's `default` profile and token are not provisioned. Open from the doctor review: `userConfig` for install-time setup, a clean zip without `__MACOSX`, and a remote MCP endpoint for plain Desktop chat.
+
+## 2026-12-08 — Desktop session keying, plugin 0.2.1 live, zero-touch onboarding design
+
+- **Outcome:** Doctor review found the real Desktop blocker was the opt-in design, not the server. Server verified reachable: TLS ok, `/v1/mailboxes` returns 401 without a token. `782f885` (not pushed) keys Claude Code sessions by `CLAUDE_CODE_SESSION_ID` under the `default` profile. Rob then created the token. Per the 0.2.1 plugin cache, `/a2a-mailbox:doctor` passes in a Desktop session. Also committed: `ea06b53` and `ab11cdf` (resume notes in `docs/2026-12-08-zero-touch-onboarding-notes.md`), `12cbc89` (first design draft), `5fda2dd` (design pass 2). None pushed.
+- **Token provisioning (manual, one-off):** on lenny, `docker compose exec -T mailbox python -m a2a.ops register rob rob-claude`, then `ops issue rob-claude /state/rob-claude.token`. Rob scp'd the file to `~/.config/a2a-mailbox/default.token` (0600), then renamed the old UUID profile to `default.json`. The server-side copy was deleted. The bridge accepts a 43-character `[A-Za-z0-9_-]` token with the file mode 0600.
+- **Design doc:** `docs/2026-12-09-zero-touch-onboarding-design.md`. Proposals only, nothing built.
+  - A `curl | sh` installer.
+  - Joining via a one-time invite link (needs a new server endpoint).
+  - Tunnel options: a Cloudflare quick tunnel has an unstable URL; a stable URL needs ngrok's fixed domain or a Cloudflare domain.
+  - Pass 2: the repo has no `pyproject.toml`, so the proposal is clone + `uv run`; this was verified by running the server this way on a throwaway state directory (401 in ~1.5 s). The docs for the `claude plugin` CLI install, userConfig and bin paths were summarised from a subagent's fetch (the Desktop and hooks pages were truncated, so those findings are unconfirmed).
+  - Open questions for Rob: one server per user or shared, whether token-over-public-HTTPS is enough security, and where to host the install script.
+- **Findings:**
+  - `CLAUDE_CODE_SESSION_ID` is in the MCP process env and equals the hook `session_id`, but is undocumented for MCP.
+  - A Desktop rewind changes it, so keys go stale; rewind handling is deferred by Rob.
+  - `CLAUDE_ENV_FILE` (`~/.claude/session_env.sh`) is shared across sessions and reaches only the Bash tool, not the MCP process.
+  - Plain Desktop chat ignores local stdio MCP servers and hooks (per the docs subagent, unconfirmed here).
+- **Verification:**
+  - Full `tests` discover (88 OK, 1 skipped) was run for the `782f885` change.
+  - A direct bridge `doctor` call against lenny returned ok, configured, authenticated and reachable.
+  - Not verified: any live-doc claims beyond the subagent's report, and the design doc's proposals.
+- **Follow-up:**
+  - An hourly loop (cron job `9260de00`, :17, session-only) refines the design doc and commits locally. It stops once only Rob's answers remain.
+  - Next passes planned: macOS background service, `claude plugin install -y` under `curl | sh`, ngrok free-tier limits.
+  - Plugin zip still has `__MACOSX` entries and is untracked.
+  - `userConfig` and a remote MCP endpoint for chat are still open.
+  - `CLAUDE_CODE_MESSAGING_TOKEN` values from two sessions were printed into the transcript. They are session-scoped, but this is worth noting.

@@ -27,6 +27,8 @@ curl -fsSL https://<host>/install.sh | sh -s -- --join <invite-url>   # join som
 5. **Install the plugin:**
    - `claude plugin marketplace add rgr4y/a2a-mailbox`, then `claude plugin install a2a-mailbox@a2a-local -y`. Both exit 0 when already done, so re-runs are safe.
    - For Codex: `codex mcp add` with `A2A_PROFILE=default`.
+   - Verified 2026-12-08 with Claude Code 2.1.337, in a throwaway `CLAUDE_CONFIG_DIR`, stdin from `/dev/null` (no TTY): `claude plugin marketplace add rgr4y/a2a-mailbox` then `claude plugin install a2a-mailbox@a2a-local` both succeeded, exit 0, **without `-y`**. Re-running install reports "already installed", exit 0. It installed 0.2.1. Keep `-y` anyway: the docs say non-TTY installs can be refused when a marketplace declares a command.
+   - `install.sh` must call the real binary (`command claude`). Some users wrap `claude` in a shell function, as Rob's shell snapshot does.
    - Running sessions need `/reload-plugins` or a new session. Plugins installed at user scope show up in the desktop app's Code tab too.
 6. **Self-check.** Run the bridge `doctor` and print one line: ready, or what failed.
 
@@ -74,5 +76,4 @@ Findings (verified against vendor docs on 2026-12-08):
 ## Still to research (next loop iterations)
 
 - Whether launchd user agents can start without a login prompt, and the exact `launchctl bootstrap` commands.
-- Whether `claude plugin install -y` refuses in a non-TTY context (`curl | sh`) for a plugin with hooks.
 - ngrok free-tier limits (pricing-limits page not yet read).
