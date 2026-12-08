@@ -774,9 +774,8 @@
         const bar = frag.querySelector(".spark-bar");
         const lvl = b.total ? Math.max(1, Math.min(7, Math.ceil((b.total / maxTotal) * 7))) : 0;
         bar.classList.add("spark-h-" + lvl);
-        if (b.errors > 0) {
-          bar.classList.add("is-error");
-        }
+        const errLvl = b.errors ? Math.max(1, Math.min(7, Math.ceil((b.errors / b.total) * 7))) : 0;
+        bar.querySelector(".spark-err").classList.add("spark-h-" + errLvl);
         bar.title = b.total + " req (" + b.errors + " err)";
         sparkEl.appendChild(frag);
       });

@@ -361,6 +361,7 @@ class AuditTest(ConsoleFixture):
         self.assertEqual(len(by_credential['items']), 2)
         self.assertNotIn('body', requests['items'][0])
         self.assertEqual(sum(b['total'] for b in requests['buckets']), len(rows))
+        self.assertEqual(len(requests['buckets']), 60)  # dense: one bar per minute, empty minutes included
         self.assertEqual(sessions['b']['requests'], {'requests': 2, 'last_seen': NOW - 5 * MIN})
         self.assertEqual(next(c for c in sessions['b']['credentials'] if c['revoked'])['usage'], {'requests': 2, 'last_seen': NOW - 5 * MIN})
         self.assertEqual(system['audit']['rows'], len(rows))

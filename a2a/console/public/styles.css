@@ -627,11 +627,6 @@ table.data tbody tr:hover {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-table.data tbody tr:hover td:first-child::before {
-  content: "> ";
-  color: var(--accent);
-}
-
 table.data tbody tr.is-selected {
   background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--accent);
@@ -858,21 +853,30 @@ table.grants td.grant-cell {
 }
 
 .spark-bar {
+  display: flex;
   flex: 1 1 0;
+  flex-direction: column;
+  justify-content: flex-end;
   min-width: 3px;
   height: 10%;
   background: var(--accent-deep);
 }
 
+/* Error share of the bar, sized by the same spark-h-N steps relative to the bar */
+.spark-err {
+  height: 0;
+  background: var(--bad);
+}
+
 .spark-bar.spark-h-0 { height: 4%; opacity: 0.35; }
-.spark-bar.spark-h-1 { height: 15%; }
-.spark-bar.spark-h-2 { height: 28%; }
-.spark-bar.spark-h-3 { height: 42%; }
-.spark-bar.spark-h-4 { height: 56%; }
-.spark-bar.spark-h-5 { height: 70%; }
-.spark-bar.spark-h-6 { height: 85%; }
-.spark-bar.spark-h-7 { height: 100%; }
-.spark-bar.is-error { background: var(--bad); }
+.spark-err.spark-h-0 { height: 0; }
+.spark-h-1 { height: 15%; }
+.spark-h-2 { height: 28%; }
+.spark-h-3 { height: 42%; }
+.spark-h-4 { height: 56%; }
+.spark-h-5 { height: 70%; }
+.spark-h-6 { height: 85%; }
+.spark-h-7 { height: 100%; }
 
 /* ===== Settings drawer & dialogs ===== */
 .drawer {

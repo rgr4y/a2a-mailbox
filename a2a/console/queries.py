@@ -392,12 +392,15 @@ def list_requests(audit, now, *, session=None, credential=None, action=None, sta
         {'session': session, 'credential': credential, 'action': action, 'class': status_class,
          'since': since, 'until': until, 'after': cursor, 'limit': limit + 1})
     items, more = page([dict(r) for r in rows], limit)
-    buckets = audit.query('request_buckets', '''
+    first = (now // MINUTE_MS - bucket_minutes + 1) * MINUTE_MS
+    counts = {b['minute']: b for b in audit.query('request_buckets', '''
         SELECT at / 60000 * 60000 AS minute, COUNT(*) AS total, SUM(status >= 400) AS errors
-        FROM requests WHERE at >= ? GROUP BY minute ORDER BY minute''', (now - bucket_minutes * MINUTE_MS,))
+        FROM requests WHERE at >= ? GROUP BY minute''', (first,))}
+    buckets = [dict(counts[m]) if m in counts else {'minute': m, 'total': 0, 'errors': 0}
+               for m in range(first, first + bucket_minutes * MINUTE_MS, MINUTE_MS)]
     return {'available': True, 'items': items,
             'next_cursor': encode_cursor(seq=items[-1]['seq']) if more else None,
-            'buckets': [dict(b) for b in buckets]}
+            'buckets': buckets}
 
 
 def audit_alerts(db, audit, now, settings):
