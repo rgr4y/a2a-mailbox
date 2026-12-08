@@ -1,0 +1,632 @@
+"""Read-only WSGI application for the A2A mailbox operator console."""
+import json
+import os
+import re
+import time
+from http.cookies import SimpleCookie
+from pathlib import Path
+from urllib.parse import parse_qs, unquote
+
+from . import auth, db as console_db, queries
+from .log import ConsoleLogger
+
+PUBLIC_DIR = Path(__file__).resolve().parent / 'public'
+
+SECURITY_HEADERS = [
+    (
+        'Content-Security-Policy',
+        "default-src 'none'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+        "media-src 'self' blob:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    ),
+    ('X-Content-Type-Options', 'nosniff'),
+    ('Referrer-Policy', 'no-referrer'),
+    ('Cache-Control', 'no-store'),
+    ('Cross-Origin-Opener-Policy', 'same-origin'),
+]
+
+CONTENT_TYPES = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.ttf': 'font/ttf',
+    '.woff2': 'font/woff2',
+    '.txt': 'text/plain; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+}
+
+STATUS_TEXT = {
+    200: '200 OK',
+    400: '400 Bad Request',
+    401: '401 Unauthorized',
+    403: '403 Forbidden',
+    404: '404 Not Found',
+    405: '405 Method Not Allowed',
+    429: '429 Too Many Requests',
+    500: '500 Internal Server Error',
+    503: '503 Service Unavailable',
+}
+
+MAX_LOGIN_BODY = 4096
+DEFAULT_UI_PREFS = {
+    'theme': 'crackware',
+    'density': 'comfortable',
+    'poll_s': 10,
+    'effects': True,
+    'sound': False,
+    'marquee': False,
+}
+
+MAILBOX_ITEM_RE = re.compile(r'^/api/mailboxes/([^/]+)$')
+MAILBOX_MSGS_RE = re.compile(r'^/api/mailboxes/([^/]+)/messages$')
+MAILBOX_EXPORT_RE = re.compile(r'^/api/mailboxes/([^/]+)/export$')
+SAFE_FILENAME_RE = re.compile(r'[^A-Za-z0-9._-]+')
+LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
+
+
+def _parse_bool(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _parse_int(value, default, *, low=None, high=None):
+    if value is None or value == '':
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        raise ValueError('expected integer')
+    if low is not None and parsed < low:
+        parsed = low
+    if high is not None and parsed > high:
+        parsed = high
+    return parsed
+
+
+def _parse_defaults(raw):
+    prefs = dict(DEFAULT_UI_PREFS)
+    if not raw:
+        return prefs
+    data = raw if isinstance(raw, dict) else json.loads(raw)
+    if isinstance(data, dict):
+        for key in DEFAULT_UI_PREFS:
+            if key in data:
+                prefs[key] = data[key]
+    return prefs
+
+
+def _read_config(config):
+    cfg = dict(config or {})
+    env = os.environ
+    defaults_raw = cfg.get('defaults', env.get('A2A_CONSOLE_DEFAULTS'))
+    origin = cfg.get('origin', env.get('A2A_CONSOLE_ORIGIN'))
+    tailscale_logins = cfg.get('tailscale_logins', env.get('A2A_CONSOLE_TAILSCALE_LOGINS'))
+    if isinstance(tailscale_logins, str):
+        tailscale_logins = auth.parse_logins(tailscale_logins)
+    trust_ts = _parse_bool(
+        cfg.get('trust_tailscale_headers', env.get('A2A_CONSOLE_TRUST_TAILSCALE_HEADERS')),
+        False,
+    )
+    search_window = _parse_int(
+        cfg.get('search_window', env.get('A2A_CONSOLE_SEARCH_WINDOW')),
+        5000,
+        low=1,
+        high=100000,
+    )
+    timeout_ms = _parse_int(
+        cfg.get('query_timeout_ms', env.get('A2A_CONSOLE_QUERY_TIMEOUT_MS')),
+        150,
+        low=10,
+        high=30000,
+    )
+    build = cfg.get('build', env.get('A2A_BUILD', 'dev'))
+    audit_level = cfg.get('audit_level', env.get('A2A_AUDIT_LEVEL', 'full'))
+    dev = _parse_bool(cfg.get('dev', env.get('A2A_CONSOLE_DEV')), False)
+    return {
+        'defaults': _parse_defaults(defaults_raw),
+        'origin': origin,
+        'tailscale_logins': list(tailscale_logins) if tailscale_logins else [],
+        'trust_tailscale_headers': trust_ts,
+        'search_window': search_window,
+        'query_timeout_ms': timeout_ms,
+        'build': str(build),
+        'audit_level': str(audit_level),
+        'dev': dev,
+    }
+
+
+def _expected_origin(env, configured_origin):
+    if configured_origin:
+        return configured_origin
+    host = env.get('HTTP_HOST')
+    if not host:
+        return None
+    scheme = env.get('wsgi.url_scheme') or 'http'
+    return f'{scheme}://{host}'
+
+
+def _is_local_host(env):
+    host = (env.get('HTTP_HOST') or '').strip().lower()
+    if host.startswith('['):
+        host = host[1:].split(']', 1)[0]
+    else:
+        host = host.split(':', 1)[0]
+    return host in LOCAL_HOSTS
+
+
+def _extract_cookie(env):
+    raw = env.get('HTTP_COOKIE')
+    if not raw:
+        return None
+    jar = SimpleCookie()
+    try:
+        jar.load(raw)
+    except Exception:
+        return None
+    morsel = jar.get(auth.COOKIE_NAME)
+    return morsel.value if morsel is not None else None
+
+
+def _read_login_token(env):
+    try:
+        length = int(env.get('CONTENT_LENGTH') or 0)
+    except ValueError:
+        return ''
+    if length <= 0 or length > MAX_LOGIN_BODY:
+        return ''
+    body = env['wsgi.input'].read(length)
+    ctype = (env.get('CONTENT_TYPE') or '').split(';', 1)[0].strip().lower()
+    if ctype == 'application/json':
+        try:
+            data = json.loads(body.decode('utf-8'))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return ''
+        token = data.get('token', '') if isinstance(data, dict) else ''
+        return token if isinstance(token, str) else ''
+    try:
+        parsed = parse_qs(body.decode('utf-8'), keep_blank_values=False)
+    except UnicodeDecodeError:
+        return ''
+    values = parsed.get('token')
+    return values[0] if values else ''
+
+
+def _first(qs, name, default=None):
+    vals = qs.get(name)
+    if not vals:
+        return default
+    val = vals[0].strip()
+    return val if val != '' else default
+
+
+def _split_csv(qs, name, allowed):
+    vals = qs.get(name)
+    if not vals:
+        return allowed
+    out = []
+    for raw in vals:
+        for part in raw.split(','):
+            item = part.strip()
+            if item:
+                if item not in allowed:
+                    raise ValueError(f'invalid {name}')
+                if item not in out:
+                    out.append(item)
+    return tuple(out) if out else allowed
+
+
+def _safe_filters(route_name, qs):
+    """Return only whitelisted non-sensitive filter flags for request logs."""
+    flags = {}
+    if route_name == 'search':
+        flags['has_q'] = bool(_first(qs, 'q'))
+        flags['has_sender'] = bool(_first(qs, 'sender'))
+        flags['has_mailbox'] = bool(_first(qs, 'mailbox'))
+        flags['has_data_type'] = bool(_first(qs, 'data_type'))
+    elif route_name == 'mailboxes':
+        state = _first(qs, 'state')
+        if state:
+            flags['state'] = state
+        flags['has_owner'] = bool(_first(qs, 'owner'))
+    elif route_name == 'activity':
+        kind = _first(qs, 'kind') or _first(qs, 'kinds')
+        if kind:
+            flags['kind'] = kind
+        flags['has_session'] = bool(_first(qs, 'session'))
+        flags['has_mailbox'] = bool(_first(qs, 'mailbox'))
+    elif route_name == 'requests':
+        action = _first(qs, 'action')
+        status_class = _first(qs, 'status_class')
+        if action:
+            flags['action'] = action
+        if status_class:
+            flags['status_class'] = status_class
+        flags['has_session'] = bool(_first(qs, 'session'))
+        flags['has_credential'] = bool(_first(qs, 'credential'))
+    if _first(qs, 'after') or _first(qs, 'before'):
+        flags['has_cursor'] = True
+    if _first(qs, 'since') or _first(qs, 'until'):
+        flags['has_time_range'] = True
+    return flags
+
+
+def _resolve_static(path_info):
+    rel = 'index.html' if path_info == '/' else path_info.lstrip('/')
+    if not rel or '\\' in rel or '\x00' in rel:
+        return None
+    root = PUBLIC_DIR.resolve()
+    candidate = (root / rel).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return None
+    if not candidate.is_file():
+        return None
+    return candidate
+
+
+def application(*, state_dir, console_dir, config=None, logger=None):
+    """Build the read-only operator console WSGI application."""
+    state_path = Path(state_dir)
+    console_path = Path(console_dir)
+    cfg = _read_config(config)
+    log = logger if logger is not None else ConsoleLogger()
+    limiter = auth.LoginRateLimiter(
+        trust_tailscale_headers=cfg['trust_tailscale_headers'],
+    )
+    settings = queries.Settings(search_window=cfg['search_window'])
+    timeout_ms = cfg['query_timeout_ms']
+
+    def _respond_json(start_response, status, payload, extra_headers=None):
+        body = json.dumps(payload, separators=(',', ':')).encode('utf-8')
+        headers = list(SECURITY_HEADERS) + [
+            ('Content-Type', 'application/json; charset=utf-8'),
+            ('Content-Length', str(len(body))),
+        ]
+        if extra_headers:
+            headers.extend(extra_headers)
+        start_response(STATUS_TEXT[status], headers)
+        return [body]
+
+    def _respond_bytes(start_response, status, content_type, body):
+        headers = list(SECURITY_HEADERS) + [
+            ('Content-Type', content_type),
+            ('Content-Length', str(len(body))),
+        ]
+        start_response(STATUS_TEXT[status], headers)
+        return [body]
+
+    def _require_tailscale(env):
+        return auth.check_tailscale_login(env, cfg['tailscale_logins'])
+
+    def _require_session(env):
+        cookie_val = _extract_cookie(env)
+        if not cookie_val:
+            return None
+        try:
+            return auth.verify_cookie(console_path, cookie_val)
+        except auth.CookieError:
+            return None
+
+    def _dispatch_api(path_info, qs, operator):
+        now = int(time.time() * 1000)
+
+        if path_info == '/api/overview':
+            with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
+                audit_ctx = console_db.open_audit_readonly(state_path / 'audit.sqlite', timeout_ms=timeout_ms)
+                with audit_ctx as audit_db:
+                    data = queries.get_overview(mail_db, now, settings, audit_db)
+                    data['defaults'] = cfg['defaults']
+                    data['operator'] = operator.get('label', '')
+                    slow = list(mail_db.slow) + (list(audit_db.slow) if audit_db else [])
+                    return 'overview', 200, data, slow
+
+        if path_info == '/api/mailboxes':
+            states = _split_csv(qs, 'state', queries.STATES)
+            owner = _first(qs, 'owner')
+            after = _first(qs, 'after')
+            limit = _parse_int(_first(qs, 'limit'), queries.PAGE, low=1, high=queries.PAGE)
+            with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
+                data = queries.list_mailboxes(
+                    mail_db, now, settings, states=states, owner=owner, after=after, limit=limit,
+                )
+                return 'mailboxes', 200, data, list(mail_db.slow)
+
+        m_item = MAILBOX_ITEM_RE.match(path_info)
+        if m_item:
+            mailbox_id = unquote(m_item.group(1))
+            with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
+                data = queries.get_mailbox(mail_db, now, settings, mailbox_id)
+                return 'mailbox_detail', 200, data, list(mail_db.slow)
+
+        m_msgs = MAILBOX_MSGS_RE.match(path_info)
+        if m_msgs:
+            mailbox_id = unquote(m_msgs.group(1))
+            after = _first(qs, 'after')
+            limit = _parse_int(_first(qs, 'limit'), queries.PAGE, low=1, high=queries.PAGE)
+            with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
+                data = queries.list_messages(
+                    mail_db, now, settings, mailbox_id, after=after, limit=limit,
+                )
+                return 'mailbox_messages', 200, data, list(mail_db.slow)
+
+        if path_info == '/api/sessions':
+            after = _first(qs, 'after')
+            limit = _parse_int(_first(qs, 'limit'), queries.PAGE, low=1, high=queries.PAGE)
+            with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
+                with console_db.open_audit_readonly(state_path / 'audit.sqlite', timeout_ms=timeout_ms) as audit_db:
+                    data = queries.list_sessions(
+                        mail_db, now, settings, audit_db, after=after, limit=limit,
+                    )
+                    slow = list(mail_db.slow) + (list(audit_db.slow) if audit_db else [])
+                    return 'sessions', 200, data, slow
+
+        if path_info == '/api/grants':
+            with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
+                data = queries.get_grants(mail_db, now)
+                return 'grants', 200, data, list(mail_db.slow)
+
+        if path_info == '/api/activity':
+            kinds = _split_csv(qs, 'kind', queries.KINDS)
+            if 'kinds' in qs:
+                kinds = _split_csv(qs, 'kinds', queries.KINDS)
+            cursor = _first(qs, 'before') or _first(qs, 'after')
+            since = _parse_int(_first(qs, 'since'), None)
+            until = _parse_int(_first(qs, 'until'), None)
+            limit = _parse_int(_first(qs, 'limit'), queries.PAGE, low=1, high=queries.PAGE)
+            with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
+                data = queries.list_activity(
+                    mail_db,
+                    settings,
+                    session=_first(qs, 'session'),
+                    mailbox=_first(qs, 'mailbox'),
+                    kinds=kinds,
+                    since=since,
+                    until=until,
+                    after=cursor,
+                    limit=limit,
+                )
+                return 'activity', 200, data, list(mail_db.slow)
+
+        if path_info == '/api/search':
+            q = _first(qs, 'q') or ''
+            since = _parse_int(_first(qs, 'since'), None)
+            until = _parse_int(_first(qs, 'until'), None)
+            limit = _parse_int(_first(qs, 'limit'), queries.PAGE, low=1, high=queries.PAGE)
+            with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
+                data = queries.search_messages(
+                    mail_db,
+                    settings,
+                    q,
+                    sender=_first(qs, 'sender'),
+                    mailbox=_first(qs, 'mailbox'),
+                    data_type=_first(qs, 'data_type'),
+                    since=since,
+                    until=until,
+                    limit=limit,
+                )
+                return 'search', 200, data, list(mail_db.slow)
+
+        if path_info == '/api/requests':
+            cursor = _first(qs, 'before') or _first(qs, 'after')
+            since = _parse_int(_first(qs, 'since'), None)
+            until = _parse_int(_first(qs, 'until'), None)
+            limit = _parse_int(_first(qs, 'limit'), queries.PAGE, low=1, high=queries.PAGE)
+            bucket_minutes = _parse_int(_first(qs, 'bucket_minutes'), 60, low=1, high=1440)
+            include_body = _parse_bool(_first(qs, 'include_body'), False)
+            with console_db.open_audit_readonly(state_path / 'audit.sqlite', timeout_ms=timeout_ms) as audit_db:
+                data = queries.list_requests(
+                    audit_db,
+                    now,
+                    session=_first(qs, 'session'),
+                    credential=_first(qs, 'credential'),
+                    action=_first(qs, 'action'),
+                    status_class=_first(qs, 'status_class'),
+                    since=since,
+                    until=until,
+                    after=cursor,
+                    limit=limit,
+                    bucket_minutes=bucket_minutes,
+                    include_body=include_body,
+                )
+                slow = list(audit_db.slow) if audit_db else []
+                return 'requests', 200, data, slow
+
+        if path_info == '/api/system':
+            with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
+                with console_db.open_audit_readonly(state_path / 'audit.sqlite', timeout_ms=timeout_ms) as audit_db:
+                    data = queries.get_system(mail_db, audit_db, now=now)
+                    data['build'] = cfg['build']
+                    data['audit_level'] = cfg['audit_level']
+                    data['defaults'] = cfg['defaults']
+                    data['operator'] = operator.get('label', '')
+                    slow = list(mail_db.slow) + (list(audit_db.slow) if audit_db else [])
+                    return 'system', 200, data, slow
+
+        return 'not_found', 404, {'code': 'not_found'}, []
+
+    def wsgi_app(env, start_response):
+        started = time.monotonic()
+        method = (env.get('REQUEST_METHOD') or 'GET').upper()
+        path_info = env.get('PATH_INFO') or '/'
+        qs = parse_qs(env.get('QUERY_STRING') or '', keep_blank_values=False)
+        route_name = 'other'
+        status = 500
+        op_label = ''
+        slow_sql = []
+
+        try:
+            # Dev-only SSE reload endpoint
+            if path_info == '/__reload':
+                route_name = 'dev_reload'
+                if not (cfg['dev'] and _is_local_host(env)):
+                    status = 404
+                    return _respond_json(start_response, 404, {'code': 'not_found'})
+                if method != 'GET':
+                    status = 405
+                    return _respond_json(start_response, 405, {'code': 'method_not_allowed'})
+                status = 200
+                payload = b'retry: 2000\ndata: ok\n\n'
+                return _respond_bytes(start_response, 200, 'text/event-stream; charset=utf-8', payload)
+
+            # POST /login
+            if path_info == '/login':
+                route_name = 'login'
+                if method != 'POST':
+                    status = 405
+                    return _respond_json(start_response, 405, {'code': 'method_not_allowed'})
+                if not _require_tailscale(env):
+                    status = 403
+                    return _respond_json(start_response, 403, {'code': 'forbidden'})
+                if not auth.check_origin(env, _expected_origin(env, cfg['origin'])):
+                    status = 403
+                    return _respond_json(start_response, 403, {'code': 'forbidden'})
+                if not limiter.allow(env):
+                    status = 429
+                    return _respond_json(start_response, 429, {'code': 'rate_limited'})
+                token = _read_login_token(env)
+                op = auth.verify_token(console_path, token) if token else None
+                if op is None:
+                    status = 401
+                    return _respond_json(start_response, 401, {'code': 'unauthorized'})
+                op_label = op.get('label', '')
+                cookie = auth.make_cookie(console_path, op)
+                status = 200
+                return _respond_json(
+                    start_response,
+                    200,
+                    {'ok': True, 'operator': op_label},
+                    extra_headers=[('Set-Cookie', auth.set_cookie_header(cookie))],
+                )
+
+            # POST /logout
+            if path_info == '/logout':
+                route_name = 'logout'
+                if method != 'POST':
+                    status = 405
+                    return _respond_json(start_response, 405, {'code': 'method_not_allowed'})
+                if not auth.check_origin(env, _expected_origin(env, cfg['origin'])):
+                    status = 403
+                    return _respond_json(start_response, 403, {'code': 'forbidden'})
+                status = 200
+                return _respond_json(
+                    start_response,
+                    200,
+                    {'ok': True},
+                    extra_headers=[('Set-Cookie', auth.clear_cookie())],
+                )
+
+            # All /api/* routes require GET + Tailscale (if configured) + valid session cookie
+            if path_info.startswith('/api/'):
+                route_name = 'api'
+                if method != 'GET':
+                    status = 405
+                    return _respond_json(start_response, 405, {'code': 'method_not_allowed'})
+                if not _require_tailscale(env):
+                    status = 403
+                    return _respond_json(start_response, 403, {'code': 'forbidden'})
+                operator = _require_session(env)
+                if operator is None:
+                    status = 401
+                    return _respond_json(start_response, 401, {'code': 'unauthorized'})
+                op_label = operator.get('label', '')
+
+                # Streaming NDJSON export
+                m_export = MAILBOX_EXPORT_RE.match(path_info)
+                if m_export:
+                    route_name = 'mailbox_export'
+                    mailbox_id = unquote(m_export.group(1))
+                    now = int(time.time() * 1000)
+                    gen = queries.iter_mailbox_export(
+                        state_path / 'mail.sqlite',
+                        mailbox_id,
+                        now,
+                        settings,
+                        timeout_ms=timeout_ms,
+                        slow=slow_sql,
+                    )
+                    first_rec = next(gen)  # raises NotFound / ConsoleBusyError before headers
+                    safe_name = SAFE_FILENAME_RE.sub('_', mailbox_id)[:80] or 'mailbox'
+                    headers = list(SECURITY_HEADERS) + [
+                        ('Content-Type', 'application/x-ndjson; charset=utf-8'),
+                        ('Content-Disposition', f'attachment; filename="mailbox-{safe_name}.ndjson"'),
+                    ]
+                    status = 200
+                    start_response(STATUS_TEXT[200], headers)
+
+                    def _stream():
+                        yield (json.dumps(first_rec, separators=(',', ':')) + '\n').encode('utf-8')
+                        for rec in gen:
+                            yield (json.dumps(rec, separators=(',', ':')) + '\n').encode('utf-8')
+
+                    return _stream()
+
+                route_name, status, payload, slow_sql = _dispatch_api(path_info, qs, operator)
+                return _respond_json(start_response, status, payload)
+
+            # Static assets (GET only)
+            if method != 'GET':
+                route_name = 'static'
+                status = 405
+                return _respond_json(start_response, 405, {'code': 'method_not_allowed'})
+
+            static_file = _resolve_static(path_info)
+            if static_file is None:
+                route_name = 'not_found'
+                status = 404
+                return _respond_json(start_response, 404, {'code': 'not_found'})
+
+            route_name = 'static'
+            ctype = CONTENT_TYPES.get(static_file.suffix.lower(), 'application/octet-stream')
+            data = static_file.read_bytes()
+            status = 200
+            return _respond_bytes(start_response, 200, ctype, data)
+
+        except console_db.ConsoleBusyError:
+            status = 503
+            return _respond_json(start_response, 503, {'code': 'unavailable'})
+        except queries.NotFound:
+            status = 404
+            return _respond_json(start_response, 404, {'code': 'not_found'})
+        except (queries.InvalidCursor, ValueError):
+            status = 400
+            return _respond_json(start_response, 400, {'code': 'bad_request'})
+        except Exception as exc:
+            status = 500
+            log.exception(exc, route=route_name)
+            return _respond_json(start_response, 500, {'code': 'internal_error'})
+        finally:
+            elapsed_ms = round((time.monotonic() - started) * 1000, 2)
+            entry = {
+                'method': method,
+                'route': route_name,
+                'status': status,
+                'ms': elapsed_ms,
+            }
+            if op_label:
+                entry['operator'] = op_label
+            filters = _safe_filters(route_name, qs)
+            if filters:
+                entry['filters'] = filters
+            if slow_sql:
+                entry['slow_sql'] = slow_sql
+            log.log('request', **entry)
+
+    return wsgi_app
+
+
+_lazy_app = None
+
+
+def app(env, start_response):
+    """Lazy gunicorn entrypoint: a2a.console.app:app."""
+    global _lazy_app
+    if _lazy_app is None:
+        _lazy_app = application(
+            state_dir=os.environ.get('A2A_STATE_DIR', '/state'),
+            console_dir=os.environ.get('A2A_CONSOLE_DIR', '/console'),
+        )
+    return _lazy_app(env, start_response)

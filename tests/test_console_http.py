@@ -1,0 +1,334 @@
+"""HTTP tests for the read-only A2A operator console WSGI app."""
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from a2a import audit, delivery, identity, registry
+from a2a.console import app as console_app, auth, db as console_db
+from a2a.console.log import ConsoleLogger
+
+REQUIRED_HEADERS = {
+    'content-security-policy': (
+        "default-src 'none'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+        "media-src 'self' blob:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    ),
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'cache-control': 'no-store',
+    'cross-origin-opener-policy': 'same-origin',
+}
+
+
+def call_wsgi(wsgi, method, path, *, query='', body=b'', headers=None, remote_addr='127.0.0.1'):
+    hdrs = headers or {}
+    env = {
+        'REQUEST_METHOD': method,
+        'PATH_INFO': path,
+        'QUERY_STRING': query,
+        'SERVER_NAME': 'console.local',
+        'SERVER_PORT': '8445',
+        'HTTP_HOST': 'console.local:8445',
+        'REMOTE_ADDR': remote_addr,
+        'wsgi.url_scheme': 'https',
+        'wsgi.input': io.BytesIO(body),
+        'CONTENT_LENGTH': str(len(body)),
+    }
+    for k, v in hdrs.items():
+        lk = k.lower()
+        if lk == 'content-type':
+            env['CONTENT_TYPE'] = v
+        elif lk == 'host':
+            env['HTTP_HOST'] = v
+        else:
+            env['HTTP_' + k.upper().replace('-', '_')] = v
+
+    captured = {}
+
+    def start_response(status, response_headers):
+        captured['status'] = int(status.split(' ', 1)[0])
+        captured['headers'] = [(k.lower(), v) for k, v in response_headers]
+
+    chunks = wsgi(env, start_response)
+    raw = b''.join(chunks)
+    if hasattr(chunks, 'close'):
+        chunks.close()
+    header_map = {}
+    for k, v in captured['headers']:
+        header_map[k] = v
+    return captured['status'], header_map, raw
+
+
+class ConsoleHttpTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.state_dir = root / 'state'
+        self.console_dir = root / 'console'
+        self.state_dir.mkdir()
+        self.console_dir.mkdir()
+
+        # Populate a realistic mail.sqlite + audit.sqlite
+        self.mail_path = self.state_dir / 'mail.sqlite'
+        self.store = delivery.Store(self.mail_path, b'k' * 32)
+        self.store.install()
+        now_ms = 1_800_000_000_000
+        conn = registry.connect(self.mail_path)
+        try:
+            with conn:
+                identity.register(conn, identity.Identity('codex', 'alice'))
+                identity.register(conn, identity.Identity('claude', 'bob'))
+                identity.allow_peer(conn, 'alice', 'bob')
+                identity.issue(conn, 'alice')
+                identity.issue(conn, 'bob')
+            with conn:
+                conn.execute('BEGIN IMMEDIATE')
+                self.box = self.store.run(
+                    conn, 'alice', 'open', now_ms, key='ck-1',
+                    body={'type': 'temporary', 'participants': ['bob']},
+                )[1]
+            with conn:
+                conn.execute('BEGIN IMMEDIATE')
+                self.msg = self.store.run(
+                    conn, 'alice', 'send', now_ms + 1000, key='idem-1',
+                    mailbox=self.box['id'],
+                    body={'text': 'hello secretphrase world', 'data': {'type': 'note', 'payload': {'k': 1}}},
+                )[1]
+        finally:
+            conn.close()
+
+        # Populate audit.sqlite
+        self.audit_path = self.state_dir / 'audit.sqlite'
+        self.audit_store = audit.AuditStore(self.audit_path, level='full')
+        self.audit_store.install()
+        self.audit_store.record({
+            'at': now_ms + 1000,
+            'actor': 'alice',
+            'credential': 'a' * 16,
+            'action': 'send',
+            'target': self.box['id'],
+            'status': 201,
+            'duration_ms': 4,
+            'req_bytes': 64,
+            'resp_bytes': 128,
+            'replayed': 0,
+            'result_id': self.msg['id'],
+            'body': json.dumps({'text': 'hello secretphrase world'}),
+        })
+
+        # Issue an operator token
+        self.token_file = root / 'op.token'
+        auth.issue_operator(self.console_dir, self.token_file, label='rob')
+        self.token = self.token_file.read_text(encoding='ascii').strip()
+
+        self.log_buf = io.StringIO()
+        self.logger = ConsoleLogger(stream=self.log_buf)
+        self.origin = 'https://console.local:8445'
+        self.app = console_app.application(
+            state_dir=self.state_dir,
+            console_dir=self.console_dir,
+            config={'origin': self.origin, 'build': 'test-sha'},
+            logger=self.logger,
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _assert_security_headers(self, headers):
+        for k, expected in REQUIRED_HEADERS.items():
+            self.assertEqual(headers.get(k), expected, f'missing or mismatched header {k}')
+
+    def _login(self, app=None, token=None, extra_headers=None):
+        target = app or self.app
+        tok = self.token if token is None else token
+        hdrs = {'Origin': self.origin, 'Content-Type': 'application/json'}
+        if extra_headers:
+            hdrs.update(extra_headers)
+        body = json.dumps({'token': tok}).encode('utf-8')
+        return call_wsgi(target, 'POST', '/login', body=body, headers=hdrs)
+
+    def _cookie_from(self, headers):
+        sc = headers.get('set-cookie', '')
+        return sc.split(';', 1)[0]
+
+    def test_unauthenticated_root_and_api(self):
+        st, hdrs, body = call_wsgi(self.app, 'GET', '/')
+        self.assertEqual(st, 200)
+        self._assert_security_headers(hdrs)
+        self.assertIn(b'login-view', body)
+
+        st, hdrs, body = call_wsgi(self.app, 'GET', '/api/overview')
+        self.assertEqual(st, 401)
+        self._assert_security_headers(hdrs)
+        self.assertEqual(json.loads(body)['code'], 'unauthorized')
+
+    def test_static_traversal_blocked(self):
+        st, hdrs, _ = call_wsgi(self.app, 'GET', '/../../etc/passwd')
+        self.assertEqual(st, 404)
+        self._assert_security_headers(hdrs)
+
+        st, hdrs, _ = call_wsgi(self.app, 'GET', '/styles.css')
+        self.assertEqual(st, 200)
+        self.assertIn('text/css', hdrs['content-type'])
+        self._assert_security_headers(hdrs)
+
+    def test_bad_token_and_rate_limit(self):
+        for _ in range(5):
+            st, hdrs, _ = self._login(token='wrong-token')
+            self.assertEqual(st, 401)
+            self._assert_security_headers(hdrs)
+        st, hdrs, body = self._login(token='wrong-token')
+        self.assertEqual(st, 429)
+        self._assert_security_headers(hdrs)
+        self.assertEqual(json.loads(body)['code'], 'rate_limited')
+
+    def test_valid_login_cookie_reuse_logout_and_revoke(self):
+        st, hdrs, body = self._login()
+        self.assertEqual(st, 200)
+        self._assert_security_headers(hdrs)
+        self.assertEqual(json.loads(body), {'ok': True, 'operator': 'rob'})
+        self.assertIn('HttpOnly', hdrs['set-cookie'])
+        self.assertIn('SameSite=Strict', hdrs['set-cookie'])
+        cookie = self._cookie_from(hdrs)
+
+        # Authenticated request works
+        st, hdrs, _ = call_wsgi(self.app, 'GET', '/api/overview', headers={'Cookie': cookie})
+        self.assertEqual(st, 200)
+        self._assert_security_headers(hdrs)
+
+        # Revoke token -> next request fails immediately
+        auth.revoke_operator(self.console_dir, self.token_file)
+        st, hdrs, _ = call_wsgi(self.app, 'GET', '/api/overview', headers={'Cookie': cookie})
+        self.assertEqual(st, 401)
+        self._assert_security_headers(hdrs)
+
+        # Logout clears cookie
+        st, hdrs, _ = call_wsgi(self.app, 'POST', '/logout', headers={'Origin': self.origin})
+        self.assertEqual(st, 200)
+        self.assertIn('Max-Age=0', hdrs['set-cookie'])
+
+    def test_cross_origin_post_rejected(self):
+        st, hdrs, _ = self._login(extra_headers={'Origin': 'https://evil.example'})
+        self.assertEqual(st, 403)
+        self._assert_security_headers(hdrs)
+
+        st, hdrs, _ = call_wsgi(self.app, 'POST', '/logout', headers={'Origin': 'https://evil.example'})
+        self.assertEqual(st, 403)
+        self._assert_security_headers(hdrs)
+
+    def test_tailscale_allowlist(self):
+        ts_app = console_app.application(
+            state_dir=self.state_dir,
+            console_dir=self.console_dir,
+            config={'origin': self.origin, 'tailscale_logins': ['rob@example.com']},
+            logger=self.logger,
+        )
+        # Missing header
+        st, hdrs, _ = self._login(app=ts_app)
+        self.assertEqual(st, 403)
+        self._assert_security_headers(hdrs)
+
+        # Wrong user
+        st, hdrs, _ = self._login(app=ts_app, extra_headers={'Tailscale-User-Login': 'other@example.com'})
+        self.assertEqual(st, 403)
+
+        # Allowed user
+        st, hdrs, _ = self._login(app=ts_app, extra_headers={'Tailscale-User-Login': 'rob@example.com'})
+        self.assertEqual(st, 200)
+        cookie = self._cookie_from(hdrs)
+
+        # API also enforces Tailscale header
+        st, _, _ = call_wsgi(ts_app, 'GET', '/api/overview', headers={'Cookie': cookie})
+        self.assertEqual(st, 403)
+        st, _, _ = call_wsgi(
+            ts_app,
+            'GET',
+            '/api/overview',
+            headers={'Cookie': cookie, 'Tailscale-User-Login': 'rob@example.com'},
+        )
+        self.assertEqual(st, 200)
+
+    def test_all_api_endpoints_and_export(self):
+        _, hdrs, _ = self._login()
+        cookie = self._cookie_from(hdrs)
+        auth_hdr = {'Cookie': cookie}
+
+        endpoints = [
+            ('/api/overview', ''),
+            ('/api/mailboxes', 'state=active'),
+            (f'/api/mailboxes/{self.box["id"]}', ''),
+            (f'/api/mailboxes/{self.box["id"]}/messages', ''),
+            ('/api/sessions', ''),
+            ('/api/grants', ''),
+            ('/api/activity', ''),
+            ('/api/search', 'q=secretphrase'),
+            ('/api/requests', ''),
+            ('/api/system', ''),
+        ]
+        for path, qs in endpoints:
+            st, h, body = call_wsgi(self.app, 'GET', path, query=qs, headers=auth_hdr)
+            self.assertEqual(st, 200, f'{path} failed with {st}: {body}')
+            self._assert_security_headers(h)
+            data = json.loads(body)
+            self.assertIsInstance(data, dict)
+            if path == '/api/system':
+                self.assertEqual(data['build'], 'test-sha')
+                self.assertIn('cursor_key_present', data)
+            if path == '/api/search':
+                self.assertEqual(len(data['items']), 1)
+            if path == '/api/requests':
+                self.assertTrue(data['available'])
+                self.assertEqual(len(data['items']), 1)
+
+        # Export returns valid NDJSON
+        st, h, body = call_wsgi(self.app, 'GET', f'/api/mailboxes/{self.box["id"]}/export', headers=auth_hdr)
+        self.assertEqual(st, 200)
+        self._assert_security_headers(h)
+        self.assertIn('application/x-ndjson', h['content-type'])
+        lines = [json.loads(line) for line in body.decode('utf-8').splitlines() if line.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0]['record'], 'mailbox')
+        self.assertEqual(lines[1]['record'], 'message')
+
+        # Secret search query must NEVER appear in console logs
+        logs = self.log_buf.getvalue()
+        self.assertNotIn('secretphrase', logs)
+        self.assertNotIn(self.token, logs)
+        self.assertNotIn(cookie, logs)
+
+    def test_busy_maps_to_503(self):
+        _, hdrs, _ = self._login()
+        cookie = self._cookie_from(hdrs)
+        with mock.patch('a2a.console.queries.get_overview', side_effect=console_db.ConsoleBusyError('timeout')):
+            st, h, body = call_wsgi(self.app, 'GET', '/api/overview', headers={'Cookie': cookie})
+        self.assertEqual(st, 503)
+        self._assert_security_headers(h)
+        self.assertEqual(json.loads(body)['code'], 'unavailable')
+
+    def test_dev_reload_only_on_localhost(self):
+        # Off by default
+        st, _, _ = call_wsgi(self.app, 'GET', '/__reload', headers={'Host': '127.0.0.1:8092'})
+        self.assertEqual(st, 404)
+
+        dev_app = console_app.application(
+            state_dir=self.state_dir,
+            console_dir=self.console_dir,
+            config={'dev': True},
+            logger=self.logger,
+        )
+        # Non-localhost rejected
+        st, _, _ = call_wsgi(dev_app, 'GET', '/__reload', headers={'Host': 'console.local:8445'})
+        self.assertEqual(st, 404)
+        # Localhost allowed
+        st, h, body = call_wsgi(dev_app, 'GET', '/__reload', headers={'Host': '127.0.0.1:8092'})
+        self.assertEqual(st, 200)
+        self._assert_security_headers(h)
+        self.assertIn('text/event-stream', h['content-type'])
+        self.assertIn(b'data: ok', body)
+
+
+if __name__ == '__main__':
+    unittest.main()
