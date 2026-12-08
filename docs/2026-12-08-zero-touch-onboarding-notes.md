@@ -15,6 +15,8 @@
 
 **Open question to start with:** who installs it, and how do they prove who they are to a public server? Options to weigh: invite code, OAuth/sign-in, or a remote MCP endpoint with OAuth (which would also fix plain Desktop chat, where local MCP is ignored).
 
+**Likely install path (Rob, 2026-12-08):** users will probably install from the shell, e.g. a one-line install command. Start the design there.
+
 **Also pending:**
 - `userConfig` in `plugin.json` for the origin and token, as a fallback.
 - Rebuild `plugin/a2a-mailbox.zip` without `__MACOSX`.
