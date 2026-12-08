@@ -52,7 +52,7 @@ DEFAULT_UI_PREFS = {
     'density': 'comfortable',
     'poll_s': 10,
     'effects': True,
-    'sound': False,
+    'music': False,
 }
 
 MAILBOX_ITEM_RE = re.compile(r'^/api/mailboxes/([^/]+)$')
@@ -344,10 +344,12 @@ def application(*, state_dir, console_dir, config=None, logger=None):
         if m_msgs:
             mailbox_id = unquote(m_msgs.group(1))
             after = _first(qs, 'after')
+            before = _first(qs, 'before')
+            tail = _parse_bool(_first(qs, 'tail'))
             limit = _parse_int(_first(qs, 'limit'), queries.PAGE, low=1, high=queries.PAGE)
             with console_db.open_readonly(state_path / 'mail.sqlite', timeout_ms=timeout_ms) as mail_db:
                 data = queries.list_messages(
-                    mail_db, now, settings, mailbox_id, after=after, limit=limit,
+                    mail_db, now, settings, mailbox_id, after=after, before=before, tail=tail, limit=limit,
                 )
                 return 'mailbox_messages', 200, data, list(mail_db.slow)
 

@@ -21,6 +21,7 @@ STATES = ('active', 'expiring', 'expired', 'closed')
 LIVE_STATES = ('active', 'expiring')
 KINDS = ('opened', 'sent', 'received', 'closed')  # index == kind_rank
 MINUTE_MS = 60_000
+MAX_SEQ = 2**63 - 1
 HEX_PREFIX = re.compile(r'[0-9a-f]{1,64}')
 
 # One definition of mailbox state, shared by every query. Closed wins over expired.
@@ -179,10 +180,16 @@ def get_mailbox(db, now, settings, mailbox_id):
 
 # ---- messages --------------------------------------------------------------------------------
 
-def message_rows(db, box, after_seq, limit, *, meta):
-    rows = db.query('messages', '''
-        SELECT seq, id, sender, created_at, body, length(body) AS bytes FROM messages
-        WHERE mailbox = ? AND seq > ? ORDER BY seq LIMIT ?''', (box['id'], after_seq, limit))
+def message_rows(db, box, after_seq, limit, *, meta, before_seq=None):
+    """Messages in seq order: the first `limit` after `after_seq`, or the last `limit` before `before_seq`."""
+    if before_seq is None:
+        rows = db.query('messages', '''
+            SELECT seq, id, sender, created_at, body, length(body) AS bytes FROM messages
+            WHERE mailbox = ? AND seq > ? ORDER BY seq LIMIT ?''', (box['id'], after_seq, limit))
+    else:
+        rows = db.query('messages', '''
+            SELECT seq, id, sender, created_at, body, length(body) AS bytes FROM messages
+            WHERE mailbox = ? AND seq < ? ORDER BY seq DESC LIMIT ?''', (box['id'], before_seq, limit))[::-1]
     items = []
     for row in rows:
         body = json.loads(row['body'])
@@ -210,12 +217,24 @@ def message_rows(db, box, after_seq, limit, *, meta):
     return items
 
 
-def list_messages(db, now, settings, mailbox_id, *, after=None, limit=PAGE):
-    cursor = 0 if after is None else decode_cursor(after, seq=int)['seq']
+def list_messages(db, now, settings, mailbox_id, *, after=None, before=None, tail=False, limit=PAGE):
+    """One page of a thread, oldest first.
+
+    Default and `after` page forward from the start (`next_cursor`). `tail` returns the newest page and
+    `before` the page preceding a cursor; both page backward through `older_cursor`.
+    """
     box = get_mailbox(db, now, settings, mailbox_id)
-    items, more = page(message_rows(db, box, cursor, limit + 1, meta=True), limit)
-    return {'mailbox': box, 'items': items,
-            'next_cursor': encode_cursor(seq=items[-1]['seq']) if more else None}
+    if not tail and before is None:
+        cursor = 0 if after is None else decode_cursor(after, seq=int)['seq']
+        items, more = page(message_rows(db, box, cursor, limit + 1, meta=True), limit)
+        return {'mailbox': box, 'items': items, 'older_cursor': None,
+                'next_cursor': encode_cursor(seq=items[-1]['seq']) if more else None}
+    bound = MAX_SEQ if before is None else decode_cursor(before, seq=int)['seq']
+    rows = message_rows(db, box, None, limit + 1, meta=True, before_seq=bound)
+    more = len(rows) > limit
+    items = rows[1:] if more else rows
+    return {'mailbox': box, 'items': items, 'next_cursor': None,
+            'older_cursor': encode_cursor(seq=items[0]['seq']) if more else None}
 
 
 def iter_mailbox_export(path, mailbox_id, now, settings, *, timeout_ms, batch=EXPORT_BATCH, slow=None):

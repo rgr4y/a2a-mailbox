@@ -126,6 +126,20 @@ class DerivedFiguresTest(ConsoleFixture):
         self.assertEqual(len(set(ids)), 9)
         self.assertIsNone(second['next_cursor'])
 
+    def test_thread_tail_pages_backward_in_seq_order(self):
+        with self.read() as db:
+            forward = queries.list_messages(db, NOW, SETTINGS, self.t1)['items']
+            newest = queries.list_messages(db, NOW, SETTINGS, self.t1, tail=True, limit=1)
+            older = queries.list_messages(db, NOW, SETTINGS, self.t1, before=newest['older_cursor'], limit=1)
+            whole = queries.list_messages(db, NOW, SETTINGS, self.t1, tail=True)
+        self.assertEqual(len(forward), 2)
+        self.assertEqual([m['seq'] for m in newest['items']], [forward[1]['seq']])
+        self.assertEqual([m['seq'] for m in older['items']], [forward[0]['seq']])
+        self.assertIsNone(older['older_cursor'])
+        self.assertEqual([m['seq'] for m in whole['items']], [m['seq'] for m in forward])
+        self.assertIsNone(whole['older_cursor'])
+        self.assertIsNone(whole['next_cursor'])
+
     def test_unacked_participants_and_message_delivery(self):
         with self.read() as db:
             t1 = queries.get_mailbox(db, NOW, SETTINGS, self.t1)

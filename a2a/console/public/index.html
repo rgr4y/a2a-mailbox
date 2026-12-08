@@ -68,26 +68,41 @@
     </section>
 
     <section id="page-mailbox" class="page" data-page="mailbox" hidden>
-      <h2>Mailbox</h2>
-      <div class="toolbar">
-        <label for="mailbox-state">State</label>
-        <select id="mailbox-state">
-          <option value="">All</option>
-          <option value="active">Active</option>
-          <option value="closed">Closed</option>
-        </select>
-        <a id="mailbox-export" class="btn" href="#" download>[ EXPORT NDJSON ]</a>
+      <div id="mailbox-list-view">
+        <h2>Mailboxes</h2>
+        <div class="toolbar">
+          <label for="mailbox-state">State</label>
+          <select id="mailbox-state">
+            <option value="">All</option>
+            <option value="active">Active</option>
+            <option value="closed">Closed</option>
+          </select>
+          <span id="mailbox-list-count" class="toolbar-note"></span>
+        </div>
+        <table class="data">
+          <thead><tr><th>Mailbox</th><th>State</th><th>Participants</th><th>Messages</th><th>Last activity</th></tr></thead>
+          <tbody id="mailbox-list"></tbody>
+        </table>
+        <button type="button" class="btn" id="mailbox-list-more" hidden>[ LOAD MORE ]</button>
       </div>
-      <table class="data">
-        <thead><tr><th>Mailbox</th><th>State</th><th>Participants</th><th>Messages</th><th>Last activity</th></tr></thead>
-        <tbody id="mailbox-list"></tbody>
-      </table>
-      <div id="mailbox-detail" class="detail" hidden>
-        <h3 id="mailbox-title"></h3>
+
+      <div id="mailbox-thread-view" hidden>
+        <nav class="crumbs" aria-label="Breadcrumb">
+          <a class="btn" href="#/mailbox" id="mailbox-back">[ &lt; ALL MAILBOXES ]</a>
+          <span class="crumb-path">Mailboxes / <span id="mailbox-crumb"></span></span>
+        </nav>
+        <h2 id="mailbox-title"></h2>
         <dl id="mailbox-header" class="kv"></dl>
-        <div id="mailbox-participants"></div>
-        <div id="mailbox-messages" class="messages"></div>
-        <button type="button" class="btn" id="mailbox-more" hidden>[ LOAD MORE ]</button>
+        <div id="mailbox-participants" class="participants"></div>
+        <div class="toolbar">
+          <button type="button" class="btn" id="mailbox-follow" aria-pressed="true"></button>
+          <span id="mailbox-follow-note" class="toolbar-note" aria-live="polite"></span>
+          <a id="mailbox-export" class="btn" href="#" download>[ EXPORT NDJSON ]</a>
+        </div>
+        <div id="mailbox-log" class="log-pane" tabindex="0" aria-label="Messages">
+          <button type="button" class="btn" id="mailbox-older" hidden>[ LOAD OLDER ]</button>
+          <div id="mailbox-messages" class="messages"></div>
+        </div>
       </div>
     </section>
 
@@ -167,7 +182,8 @@
       <label for="set-poll">Poll interval (s)</label>
       <input id="set-poll" name="poll" type="number" min="2" max="300" step="1">
       <label><input id="set-effects" name="effects" type="checkbox"> Effects</label>
-      <label><input id="set-sound" name="sound" type="checkbox"> Sound</label>
+      <label><input id="set-autoscroll" name="autoscroll" type="checkbox"> Autoscroll new messages</label>
+      <label><input id="set-music" name="music" type="checkbox"> Music</label>
       <button type="button" class="btn" id="close-settings">[ CLOSE ]</button>
     </form>
   </aside>
@@ -181,7 +197,8 @@
         <tr><td><kbd>r</kbd></td><td>Refresh now</td></tr>
         <tr><td><kbd>s</kbd></td><td>Settings</td></tr>
         <tr><td><kbd>?</kbd></td><td>This dialog</td></tr>
-        <tr><td><kbd>Esc</kbd></td><td>Close dialog or drawer</td></tr>
+        <tr><td><kbd>p</kbd></td><td>Play/pause autoscroll (mailbox thread)</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Close dialog or drawer, or leave a mailbox thread</td></tr>
       </tbody>
     </table>
     <form method="dialog"><button class="btn">[ CLOSE ]</button></form>
@@ -222,7 +239,7 @@
 </template>
 
 <template id="tpl-message-card">
-  <article class="message-card">
+  <article class="message-card" data-msg-id="">
     <header class="message-head">
       <span class="message-seq"></span>
       <span class="message-sender"></span>
@@ -238,6 +255,9 @@
   </article>
 </template>
 
+<template id="tpl-kv">
+  <dt></dt><dd></dd>
+</template>
 <template id="tpl-receipt-pill">
   <span class="receipt-pill"><span class="receipt-session"></span> <span class="receipt-state"></span></span>
 </template>

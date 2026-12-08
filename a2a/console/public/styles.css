@@ -545,18 +545,21 @@ dialog {
 }
 
 /* ASCII frame headers */
-.page > h2 {
+.page > h2,
+.page > div > h2 {
   display: flex;
   align-items: center;
   margin: 0 0 14px;
 }
 
-.page > h2::before {
+.page > h2::before,
+.page > div > h2::before {
   content: "\250C\2500 ";
   color: var(--ink-muted);
 }
 
-.page > h2::after {
+.page > h2::after,
+.page > div > h2::after {
   content: "";
   display: block;
   flex: 1;
@@ -703,6 +706,73 @@ table.grants td.grant-cell {
 }
 
 /* ===== Mailbox detail & messages ===== */
+.toolbar-note {
+  color: var(--ink-dim);
+  font-size: var(--fs-sm);
+}
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: var(--gap);
+}
+
+.crumb-path {
+  color: var(--ink-dim);
+  font-size: var(--fs-sm);
+}
+
+#mailbox-crumb {
+  color: var(--accent);
+}
+
+.participants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: var(--gap);
+}
+
+#mailbox-export {
+  margin-left: auto;
+}
+
+/* The thread scrolls inside its own pane, like a log console, so autoscroll never moves the page. */
+.log-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 240px;
+  max-height: calc(100vh - 360px);
+  padding: 10px;
+  overflow-y: auto;
+  overflow-anchor: none;
+  background: var(--bg-void);
+  border: 1px solid var(--line);
+}
+
+#mailbox-older {
+  align-self: center;
+}
+
+/* New messages print top-down in line-sized steps, then their border cools from accent. */
+.message-card.is-new {
+  animation:
+    msg-print 0.9s steps(9, end) both,
+    msg-arrive 2.4s ease-out both;
+}
+
+@keyframes msg-print {
+  from { clip-path: inset(0 0 100% 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes msg-arrive {
+  from { border-left-color: var(--accent); background: var(--accent-soft); }
+}
+
 .detail {
   margin-top: var(--gap);
   padding-top: var(--gap);

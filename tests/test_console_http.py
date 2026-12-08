@@ -339,7 +339,7 @@ class ConsoleHttpTest(unittest.TestCase):
         _, hdrs, _ = self._login(app=app)
         st, _, body = call_wsgi(app, 'GET', '/api/overview', headers={'Cookie': self._cookie_from(hdrs)})
         self.assertEqual(st, 200)
-        self.assertEqual(json.loads(body)['defaults'], {'density': 'compact', 'poll_s': 10, 'effects': False, 'sound': False})
+        self.assertEqual(json.loads(body)['defaults'], {'density': 'compact', 'poll_s': 10, 'effects': False, 'music': False})
 
 
 if __name__ == '__main__':

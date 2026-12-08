@@ -10,7 +10,8 @@
     density: "comfortable",
     poll: 10,
     effects: true,
-    sound: false,
+    music: false,
+    autoscroll: true,
     timeMode: "relative",
     idMode: "short",
   };
@@ -19,7 +20,9 @@
     authed: false,
     page: "overview",
     mailboxId: null,
-    mailboxCursor: null,
+    mailboxListCursor: null,
+    mailboxListPages: 1,
+    thread: null,
     activityCursor: null,
     requestsCursor: null,
     pollTimer: null,
@@ -50,6 +53,13 @@
     if (node) {
       node.replaceChildren();
     }
+  }
+
+  function appendKv(dl, key, value) {
+    const frag = cloneTemplate("tpl-kv");
+    frag.querySelector("dt").textContent = key;
+    frag.querySelector("dd").textContent = value;
+    dl.appendChild(frag);
   }
 
   function appendNotice(container, title, text) {
@@ -252,8 +262,8 @@
       if (typeof serverDefaults.effects === "boolean") {
         merged.effects = serverDefaults.effects;
       }
-      if (typeof serverDefaults.sound === "boolean") {
-        merged.sound = serverDefaults.sound;
+      if (typeof serverDefaults.music === "boolean") {
+        merged.music = serverDefaults.music;
       }
     }
     try {
@@ -295,12 +305,17 @@
     if (fxEl) {
       fxEl.checked = Boolean(state.prefs.effects);
     }
-    const soundEl = $("set-sound");
-    if (soundEl) {
-      soundEl.checked = Boolean(state.prefs.sound);
+    const musicEl = $("set-music");
+    if (musicEl) {
+      musicEl.checked = Boolean(state.prefs.music);
     }
+    const autoscrollEl = $("set-autoscroll");
+    if (autoscrollEl) {
+      autoscrollEl.checked = Boolean(state.prefs.autoscroll);
+    }
+    updateFollowControls();
 
-    if (state.prefs.sound && state.authed) {
+    if (state.prefs.music && state.authed) {
       startAudio();
     } else {
       stopAudio();
@@ -342,7 +357,7 @@
         audio.ctx.resume();
       }
       audio.timer = window.setInterval(function () {
-        if (document.hidden || !state.prefs.sound) {
+        if (document.hidden || !state.prefs.music) {
           return;
         }
         const freq = audio.notes[audio.step % audio.notes.length];
@@ -362,7 +377,7 @@
   }
 
   function playBlip() {
-    if (state.prefs.sound && audio.ctx && !document.hidden) {
+    if (state.prefs.music && audio.ctx && !document.hidden) {
       playTone(880, 0.09, "triangle", 0.05);
     }
   }
@@ -402,7 +417,7 @@
     $("login-view").hidden = true;
     $("app-view").hidden = false;
     startPolling();
-    if (state.prefs.sound) {
+    if (state.prefs.music) {
       startAudio();
     }
   }
@@ -499,22 +514,53 @@
     }
   }
 
-  async function loadMailboxList() {
+  // ---- Mailbox list (paged; a refresh reloads every page already shown) ----
+
+  async function loadMailboxList(more) {
     const st = $("mailbox-state").value;
-    const qs = st ? "?state=" + encodeURIComponent(st) : "";
-    const data = await apiGet("/api/mailboxes" + qs);
-    if (!data) {
-      return;
-    }
+    const base = "/api/mailboxes?" + (st ? "state=" + encodeURIComponent(st) + "&" : "");
     const tbody = $("mailbox-list");
-    clearNode(tbody);
-    (data.items || []).forEach(function (box) {
-      tbody.appendChild(renderMailboxRow(box));
-    });
+    if (more) {
+      if (!state.mailboxListCursor) {
+        return;
+      }
+      const data = await apiGet(base + "after=" + encodeURIComponent(state.mailboxListCursor));
+      if (!data) {
+        return;
+      }
+      (data.items || []).forEach(function (box) {
+        tbody.appendChild(renderMailboxRow(box));
+      });
+      state.mailboxListPages += 1;
+      state.mailboxListCursor = data.next_cursor || null;
+    } else {
+      const boxes = [];
+      let cursor = null;
+      for (let i = 0; i < state.mailboxListPages; i += 1) {
+        const data = await apiGet(base + (cursor ? "after=" + encodeURIComponent(cursor) : ""));
+        if (!data) {
+          return;
+        }
+        boxes.push.apply(boxes, data.items || []);
+        cursor = data.next_cursor || null;
+        if (!cursor) {
+          break;
+        }
+      }
+      clearNode(tbody);
+      boxes.forEach(function (box) {
+        tbody.appendChild(renderMailboxRow(box));
+      });
+      state.mailboxListCursor = cursor;
+    }
+    const shown = tbody.querySelectorAll("tr").length;
+    $("mailbox-list-count").textContent = shown + (state.mailboxListCursor ? "+ shown" : " total");
+    $("mailbox-list-more").hidden = !state.mailboxListCursor;
   }
 
   function renderMessageCard(msg) {
     const frag = cloneTemplate("tpl-message-card");
+    frag.querySelector(".message-card").dataset.msgId = msg.id;
     frag.querySelector(".message-seq").textContent = "#" + msg.seq;
     frag.querySelector(".message-sender").textContent = msg.sender || "--";
     setTimeEl(frag.querySelector(".message-time"), msg.created_at);
@@ -537,64 +583,278 @@
       payloadDetails.hidden = true;
     }
 
-    const receiptsEl = frag.querySelector(".message-receipts");
+    renderReceipts(frag.querySelector(".message-receipts"), msg);
+    return frag;
+  }
+
+  function renderReceipts(container, msg) {
+    clearNode(container);
     (msg.receipts || []).forEach(function (r) {
       const pill = cloneTemplate("tpl-receipt-pill");
       pill.querySelector(".receipt-session").textContent = r.session;
       pill.querySelector(".receipt-state").textContent =
         r.received_at ? "ack " + formatTime(r.received_at) : "unacked";
-      receiptsEl.appendChild(pill);
+      container.appendChild(pill);
     });
-    return frag;
   }
 
-  async function loadMailboxDetail(mailboxId, append) {
-    const cursor = append && state.mailboxCursor ? "?after=" + encodeURIComponent(state.mailboxCursor) : "";
-    const data = await apiGet("/api/mailboxes/" + encodeURIComponent(mailboxId) + "/messages" + cursor);
-    if (!data) {
-      return;
-    }
-    const detail = $("mailbox-detail");
-    detail.hidden = false;
+  // ---- Mailbox thread: newest page first, live tail, retro autoscroll ----------
 
-    const box = data.mailbox;
-    $("mailbox-title").textContent = "Mailbox " + box.id + " (" + box.state + ")";
+  function threadUrl(mailboxId, query) {
+    return "/api/mailboxes/" + encodeURIComponent(mailboxId) + "/messages?" + query;
+  }
+
+  function renderThreadHeader(box) {
+    $("mailbox-crumb").textContent = shortId(box.id);
+    $("mailbox-crumb").title = box.id;
+    $("mailbox-title").textContent = "Mailbox " + shortId(box.id) + " [" + box.state + "]";
+    $("mailbox-title").title = box.id;
     const exportLink = $("mailbox-export");
     exportLink.href = "/api/mailboxes/" + encodeURIComponent(box.id) + "/export";
     exportLink.setAttribute("download", "mailbox-" + box.id + ".ndjson");
 
     const headerEl = $("mailbox-header");
     clearNode(headerEl);
-    appendNotice(headerEl, "TYPE:", box.type + "  OWNER: " + box.owner);
-    appendNotice(headerEl, "MESSAGES:", String(box.messages) + "  UNACKED: " + String(box.unacked || 0));
+    appendKv(headerEl, "ID", box.id);
+    appendKv(headerEl, "Type", box.type);
+    appendKv(headerEl, "Owner", box.owner);
+    appendKv(headerEl, "Messages", String(box.messages) + (box.unacked ? "  (" + box.unacked + " unacked)" : ""));
 
     const partsEl = $("mailbox-participants");
     clearNode(partsEl);
     (box.participants || []).forEach(function (p) {
       const pill = cloneTemplate("tpl-receipt-pill");
       pill.querySelector(".receipt-session").textContent = p.session + " (" + p.role + ")";
-      pill.querySelector(".receipt-state").textContent =
-        p.agent + " creds:" + p.active_credentials;
+      pill.querySelector(".receipt-state").textContent = p.agent + " creds:" + p.active_credentials;
       partsEl.appendChild(pill);
     });
+  }
 
+  // Adds unseen messages in seq order and refreshes receipts on ones already shown.
+  function mergeThreadItems(items, opts) {
+    const t = state.thread;
     const msgsEl = $("mailbox-messages");
-    if (!append) {
-      clearNode(msgsEl);
-    }
-    (data.items || []).forEach(function (msg) {
-      msgsEl.appendChild(renderMessageCard(msg));
+    const fresh = document.createDocumentFragment();
+    let added = 0;
+    items.forEach(function (msg) {
+      const existing = t.cards.get(msg.id);
+      if (existing) {
+        renderReceipts(existing.querySelector(".message-receipts"), msg);
+        return;
+      }
+      const frag = renderMessageCard(msg);
+      const card = frag.querySelector(".message-card");
+      if (opts.animate) {
+        card.classList.add("is-new");
+      }
+      t.cards.set(msg.id, card);
+      fresh.appendChild(frag);
+      t.lastSeq = Math.max(t.lastSeq, msg.seq);
+      added += 1;
     });
-    state.mailboxCursor = data.next_cursor || null;
-    $("mailbox-more").hidden = !state.mailboxCursor;
+    if (opts.prepend) {
+      msgsEl.insertBefore(fresh, msgsEl.firstChild);
+    } else {
+      msgsEl.appendChild(fresh);
+    }
+    return added;
+  }
+
+  function setOlderCursor(cursor) {
+    state.thread.olderCursor = cursor || null;
+    $("mailbox-older").hidden = !state.thread.olderCursor;
+  }
+
+  async function openThread(mailboxId) {
+    const data = await apiGet(threadUrl(mailboxId, "tail=1"));
+    if (!data) {
+      return;
+    }
+    stopRetroScroll();
+    state.thread = { id: mailboxId, cards: new Map(), lastSeq: 0, olderCursor: null, unseen: 0, lastTop: 0 };
+    clearNode($("mailbox-messages"));
+    renderThreadHeader(data.mailbox);
+    mergeThreadItems(data.items || [], { animate: false, prepend: false });
+    setOlderCursor(data.older_cursor);
+    updateFollowControls();
+    jumpToBottom();
+  }
+
+  async function pollThread() {
+    const t = state.thread;
+    const data = await apiGet(threadUrl(t.id, "tail=1"));
+    if (!data || state.thread !== t) {
+      return;
+    }
+    const items = data.items || [];
+    if (data.older_cursor && items.length && items[0].seq > t.lastSeq) {
+      // More arrived than one page holds; reload rather than leave a gap.
+      await openThread(t.id);
+      return;
+    }
+    renderThreadHeader(data.mailbox);
+    const added = mergeThreadItems(items, { animate: true, prepend: false });
+    if (added === 0) {
+      return;
+    }
+    playBlip();
+    if (state.prefs.autoscroll) {
+      retroScrollToBottom();
+    } else {
+      t.unseen += added;
+      updateFollowControls();
+    }
+  }
+
+  async function loadOlderMessages() {
+    const t = state.thread;
+    if (!t || !t.olderCursor) {
+      return;
+    }
+    const data = await apiGet(threadUrl(t.id, "before=" + encodeURIComponent(t.olderCursor)));
+    if (!data || state.thread !== t) {
+      return;
+    }
+    const pane = $("mailbox-log");
+    const before = pane.scrollHeight;
+    mergeThreadItems(data.items || [], { animate: false, prepend: true });
+    setOlderCursor(data.older_cursor);
+    setPaneTop(pane.scrollTop + pane.scrollHeight - before);
+  }
+
+  // ---- Autoscroll: steady line-feed steps, like a teleprinter -------------------
+
+  const retro = { raf: 0 };
+
+  function reducedMotion() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function setPaneTop(top) {
+    const pane = $("mailbox-log");
+    pane.scrollTop = top;
+    if (state.thread) {
+      state.thread.lastTop = pane.scrollTop;
+    }
+  }
+
+  function jumpToBottom() {
+    const pane = $("mailbox-log");
+    setPaneTop(pane.scrollHeight);
+  }
+
+  function stopRetroScroll() {
+    if (retro.raf) {
+      window.cancelAnimationFrame(retro.raf);
+      retro.raf = 0;
+    }
+  }
+
+  function retroScrollToBottom() {
+    const pane = $("mailbox-log");
+    stopRetroScroll();
+    if (reducedMotion()) {
+      jumpToBottom();
+      return;
+    }
+    const LINE_PX = 6;
+    const STEP_MS = 45;
+    let last = 0;
+    function tick(ts) {
+      if (!state.prefs.autoscroll || !state.thread) {
+        retro.raf = 0;
+        return;
+      }
+      const goal = pane.scrollHeight - pane.clientHeight;
+      if (ts - last >= STEP_MS) {
+        last = ts;
+        const remaining = goal - pane.scrollTop;
+        // One "line" per step, faster only when far behind so it never lags minutes.
+        setPaneTop(pane.scrollTop + Math.max(LINE_PX, Math.ceil(remaining / 40)));
+      }
+      if (pane.scrollTop >= goal - 1) {
+        retro.raf = 0;
+        return;
+      }
+      retro.raf = window.requestAnimationFrame(tick);
+    }
+    retro.raf = window.requestAnimationFrame(tick);
+  }
+
+  function setAutoscroll(on) {
+    state.prefs.autoscroll = on;
+    savePrefs();
+    applyPrefs();
+    if (on && state.thread) {
+      state.thread.unseen = 0;
+      updateFollowControls();
+      retroScrollToBottom();
+    } else {
+      stopRetroScroll();
+    }
+  }
+
+  function updateFollowControls() {
+    const btn = $("mailbox-follow");
+    if (!btn) {
+      return;
+    }
+    const on = Boolean(state.prefs.autoscroll);
+    btn.textContent = on ? "[ || PAUSE AUTOSCROLL ]" : "[ > PLAY AUTOSCROLL ]";
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.classList.toggle("is-active", on);
+    const unseen = state.thread ? state.thread.unseen : 0;
+    $("mailbox-follow-note").textContent = on
+      ? "following new messages"
+      : unseen > 0
+        ? unseen + " new below"
+        : "paused";
+  }
+
+  // Scrolling up by hand pauses autoscroll; the animation only ever scrolls down.
+  function onLogScroll() {
+    const t = state.thread;
+    const pane = $("mailbox-log");
+    if (!t) {
+      return;
+    }
+    if (pane.scrollTop < t.lastTop - 2 && state.prefs.autoscroll) {
+      setAutoscroll(false);
+    }
+    t.lastTop = pane.scrollTop;
+    if (!state.prefs.autoscroll && t.unseen > 0 && pane.scrollTop >= pane.scrollHeight - pane.clientHeight - 2) {
+      t.unseen = 0;
+      updateFollowControls();
+    }
   }
 
   async function loadMailboxPage() {
-    await loadMailboxList();
-    if (state.mailboxId) {
-      await loadMailboxDetail(state.mailboxId, false);
-    } else {
-      $("mailbox-detail").hidden = true;
+    const inThread = Boolean(state.mailboxId);
+    $("mailbox-list-view").hidden = inThread;
+    $("mailbox-thread-view").hidden = !inThread;
+    if (!inThread) {
+      stopRetroScroll();
+      state.thread = null;
+      await loadMailboxList(false);
+      return;
+    }
+    try {
+      if (state.thread && state.thread.id === state.mailboxId) {
+        await pollThread();
+      } else {
+        await openThread(state.mailboxId);
+      }
+    } catch (err) {
+      if (!state.thread || state.thread.id !== state.mailboxId) {
+        state.thread = null;
+        clearNode($("mailbox-messages"));
+        clearNode($("mailbox-header"));
+        clearNode($("mailbox-participants"));
+        $("mailbox-crumb").textContent = shortId(state.mailboxId);
+        $("mailbox-title").textContent = "Mailbox not found";
+        appendNotice($("mailbox-header"), "ERROR:", "No mailbox " + state.mailboxId + " (" + err.message + ")");
+      }
+      throw err;
     }
   }
 
@@ -912,12 +1172,18 @@
 
   // ---- Keyboard shortcuts ---------------------------------------------------
 
+  function visibleRows(section) {
+    return Array.from(section.querySelectorAll("tbody tr")).filter(function (r) {
+      return r.offsetParent !== null;
+    });
+  }
+
   function moveRowSelection(delta) {
     const activeSec = $("page-" + state.page);
     if (!activeSec) {
       return;
     }
-    const rows = Array.from(activeSec.querySelectorAll("tbody tr"));
+    const rows = visibleRows(activeSec);
     if (rows.length === 0) {
       return;
     }
@@ -1001,7 +1267,7 @@
     }
     if (ev.key === "Enter" && state.selectedRowIdx >= 0) {
       const activeSec = $("page-" + state.page);
-      const rows = activeSec ? activeSec.querySelectorAll("tbody tr") : [];
+      const rows = activeSec ? visibleRows(activeSec) : [];
       const row = rows[state.selectedRowIdx];
       const link = row ? row.querySelector("a") : null;
       if (link) {
@@ -1009,7 +1275,16 @@
       }
       return;
     }
+    if (ev.key === "p" && state.page === "mailbox" && state.thread) {
+      setAutoscroll(!state.prefs.autoscroll);
+      return;
+    }
     if (ev.key === "Escape") {
+      const overlayOpen = !$("settings-drawer").hidden || $("shortcuts-dialog").open || $("about-dialog").open;
+      if (!overlayOpen && state.page === "mailbox" && state.mailboxId) {
+        window.location.hash = "#/mailbox";
+        return;
+      }
       $("settings-drawer").hidden = true;
       if ($("shortcuts-dialog").open) {
         $("shortcuts-dialog").close();
@@ -1078,20 +1353,30 @@
       state.prefs.density = $("set-density").value;
       state.prefs.poll = Number($("set-poll").value) || 10;
       state.prefs.effects = $("set-effects").checked;
-      state.prefs.sound = $("set-sound").checked;
+      state.prefs.music = $("set-music").checked;
+      const autoscroll = $("set-autoscroll").checked;
+      if (autoscroll !== state.prefs.autoscroll) {
+        setAutoscroll(autoscroll);
+      }
       savePrefs();
       applyPrefs();
       startPolling();
     });
 
     $("mailbox-state").addEventListener("change", function () {
-      loadMailboxList();
+      state.mailboxListPages = 1;
+      loadMailboxList(false);
     });
-    $("mailbox-more").addEventListener("click", function () {
-      if (state.mailboxId) {
-        loadMailboxDetail(state.mailboxId, true);
-      }
+    $("mailbox-list-more").addEventListener("click", function () {
+      loadMailboxList(true);
     });
+    $("mailbox-older").addEventListener("click", function () {
+      loadOlderMessages();
+    });
+    $("mailbox-follow").addEventListener("click", function () {
+      setAutoscroll(!state.prefs.autoscroll);
+    });
+    $("mailbox-log").addEventListener("scroll", onLogScroll, { passive: true });
     $("activity-filters").addEventListener("submit", function (ev) {
       ev.preventDefault();
       state.activityCursor = null;
