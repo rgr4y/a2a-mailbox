@@ -1,0 +1,930 @@
+/* ==========================================================================
+   A2A Mailbox // Operator Console Styles
+   Themes: crackware (default), plain
+   Densities: compact, comfortable, verbose (spacious)
+   Effects: off, chrome, full (suppressed in plain & prefers-reduced-motion)
+   ========================================================================== */
+
+@font-face {
+  font-family: "Press Start 2P";
+  src: url("./fonts/PressStart2P-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "VT323";
+  src: url("./fonts/VT323-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ===== Theme tokens: Crackware (default) ===== */
+:root,
+[data-theme="crackware"] {
+  --bg-canvas: #060913;
+  --bg-panel: #0b1124;
+  --bg-surface: #0f1730;
+  --bg-elevated: #142042;
+  --bg-input: #070c1a;
+  --bg-row-alt: #0d152b;
+  --bg-row-hover: #17254d;
+  --bg-titlebar: linear-gradient(90deg, #1b2f7a 0%, #3d1d75 55%, #7a1458 100%);
+
+  --fg-primary: #e6edf7;
+  --fg-data: #7cff9e;
+  --fg-amber: #ffd166;
+  --fg-cyan: #72efff;
+  --fg-muted: #9eb0d1;
+  --fg-chrome: #ff4fb0;
+  --fg-chrome-alt: #4da3ff;
+  --fg-alert: #ff5c6c;
+  --fg-ok: #7cff9e;
+
+  --border-hi: #4b6cb7;
+  --border-lo: #03060e;
+  --border-subtle: #1f2f5c;
+  --border-accent: #ff2e97;
+
+  --font-display: "Press Start 2P", ui-monospace, monospace;
+  --font-mono: "VT323", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-ui: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --fs-base: 17px;
+  --fs-sm: 15px;
+  --fs-xs: 13px;
+  --fs-display: 12px;
+  --lh-base: 1.4;
+
+  --cell-py: 7px;
+  --cell-px: 10px;
+  --panel-pad: 14px;
+  --gap: 12px;
+  --msg-clamp: 4;
+
+  --bevel-out: inset 1px 1px 0 var(--border-hi), inset -1px -1px 0 var(--border-lo);
+  --bevel-in: inset 1px 1px 0 var(--border-lo), inset -1px -1px 0 var(--border-hi);
+  --radius: 0px;
+}
+
+/* ===== Theme tokens: Plain ===== */
+[data-theme="plain"] {
+  --bg-canvas: #f4f6f8;
+  --bg-panel: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-input: #ffffff;
+  --bg-row-alt: #f8fafc;
+  --bg-row-hover: #eef2f7;
+  --bg-titlebar: #e9eef5;
+
+  --fg-primary: #161d29;
+  --fg-data: #161d29;
+  --fg-amber: #7a4b00;
+  --fg-cyan: #0b5394;
+  --fg-muted: #526075;
+  --fg-chrome: #1f4e8c;
+  --fg-chrome-alt: #1f4e8c;
+  --fg-alert: #b42318;
+  --fg-ok: #137333;
+
+  --border-hi: #d0d7de;
+  --border-lo: #d0d7de;
+  --border-subtle: #d8dee6;
+  --border-accent: #1f4e8c;
+
+  --font-display: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  --fs-base: 14px;
+  --fs-sm: 13px;
+  --fs-xs: 12px;
+  --fs-display: 14px;
+  --lh-base: 1.5;
+
+  --bevel-out: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --bevel-in: inset 0 1px 2px rgba(16, 24, 40, 0.06);
+  --radius: 4px;
+}
+
+/* ===== Densities ===== */
+[data-density="compact"] {
+  --cell-py: 3px;
+  --cell-px: 7px;
+  --panel-pad: 8px;
+  --gap: 8px;
+  --msg-clamp: 2;
+}
+
+[data-density="comfortable"] {
+  --cell-py: 7px;
+  --cell-px: 10px;
+  --panel-pad: 14px;
+  --gap: 12px;
+  --msg-clamp: 5;
+}
+
+[data-density="verbose"],
+[data-density="spacious"] {
+  --cell-py: 10px;
+  --cell-px: 14px;
+  --panel-pad: 18px;
+  --gap: 16px;
+  --msg-clamp: 999;
+}
+
+[data-density="compact"] .col-optional,
+[data-density="compact"] .col-verbose {
+  display: none;
+}
+
+[data-density="comfortable"] .col-verbose {
+  display: none;
+}
+
+/* ===== Reset & base ===== */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+}
+
+a {
+  color: var(--fg-cyan);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  color: var(--fg-amber);
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--fg-amber);
+  outline-offset: 2px;
+}
+
+code,
+pre,
+kbd,
+time {
+  font-family: var(--font-mono);
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid var(--border-hi);
+  background: var(--bg-elevated);
+  color: var(--fg-amber);
+  border-radius: var(--radius);
+}
+
+h2,
+h3 {
+  margin: 0 0 var(--gap) 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-amber);
+}
+
+[data-theme="plain"] h2,
+[data-theme="plain"] h3 {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+/* ===== Buttons & form controls ===== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-hi);
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-base);
+  text-decoration: none;
+  cursor: pointer;
+  border-radius: var(--radius);
+  box-shadow: var(--bevel-out);
+}
+
+.btn:hover {
+  border-color: var(--border-accent);
+  color: var(--fg-amber);
+}
+
+.btn:active {
+  box-shadow: var(--bevel-in);
+}
+
+input[type="text"],
+input[type="password"],
+input[type="search"],
+input[type="number"],
+select {
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--fg-primary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-base);
+  border-radius: var(--radius);
+  box-shadow: var(--bevel-in);
+}
+
+/* ===== Keygen bevelled window panels ===== */
+.panel,
+.page,
+.drawer,
+dialog {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--bevel-out);
+  border-radius: var(--radius);
+}
+
+/* ===== Login view ===== */
+.login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+#login-form {
+  width: min(460px, 100%);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#login-form label {
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+}
+
+.nfo {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--fg-cyan);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.15;
+}
+
+.nfo-small {
+  text-align: center;
+}
+
+.error {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--fg-alert);
+  color: var(--fg-alert);
+  background: rgba(255, 92, 108, 0.1);
+}
+
+.ok {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--fg-ok);
+  color: var(--fg-ok);
+  background: rgba(124, 255, 158, 0.08);
+}
+
+/* ===== App shell & masthead ===== */
+.app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.masthead {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+  padding: 10px 14px;
+  background: var(--bg-titlebar);
+  border-bottom: 1px solid var(--border-hi);
+  box-shadow: var(--bevel-out);
+}
+
+.masthead .nfo {
+  background: rgba(6, 9, 19, 0.65);
+  border-color: var(--border-hi);
+  color: var(--fg-cyan);
+}
+
+[data-theme="plain"] .masthead .nfo {
+  background: var(--bg-panel);
+  color: var(--fg-primary);
+}
+
+.masthead-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Fake keygen window controls on Crackware title bars */
+[data-theme="crackware"] .page > h2 {
+  position: relative;
+  margin: calc(var(--panel-pad) * -1) calc(var(--panel-pad) * -1) var(--gap);
+  padding: 8px 64px 8px 12px;
+  background: var(--bg-titlebar);
+  border-bottom: 1px solid var(--border-hi);
+  color: #ffffff;
+}
+
+[data-theme="crackware"] .page > h2::after {
+  content: "_  x";
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 6px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  color: var(--fg-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hi);
+  box-shadow: var(--bevel-out);
+}
+
+/* ===== Status bar ===== */
+.status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 6px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+
+.status-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--fg-data);
+}
+
+.status-label {
+  color: var(--fg-muted);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.05em;
+}
+
+/* ===== Tabs ===== */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 14px 0;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-hi);
+}
+
+.tab {
+  padding: 6px 12px;
+  border: 1px solid var(--border-subtle);
+  border-bottom: none;
+  background: var(--bg-surface);
+  color: var(--fg-muted);
+  text-decoration: none;
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+[data-theme="plain"] .tab {
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.tab:hover {
+  color: var(--fg-amber);
+}
+
+.tab.is-active,
+.tab[aria-current="page"] {
+  background: var(--bg-panel);
+  color: var(--fg-amber);
+  border-color: var(--border-hi);
+  box-shadow: inset 0 2px 0 var(--border-accent);
+}
+
+/* ===== Main pages ===== */
+#pages {
+  flex: 1 0 auto;
+  padding: var(--gap) 14px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.page {
+  padding: var(--panel-pad);
+  overflow-x: auto;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--gap);
+}
+
+.toolbar label {
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+
+/* ===== Data tables (sticky headers, calm, never animated) ===== */
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: var(--fs-base);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+table.data thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: var(--cell-py) var(--cell-px);
+  text-align: left;
+  background: var(--bg-elevated);
+  color: var(--fg-cyan);
+  border-bottom: 1px solid var(--border-hi);
+  white-space: nowrap;
+}
+
+table.data tbody td,
+table.data tbody th {
+  padding: var(--cell-py) var(--cell-px);
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: top;
+  color: var(--fg-primary);
+}
+
+table.data tbody th {
+  text-align: left;
+  color: var(--fg-muted);
+  width: 240px;
+}
+
+table.data tbody tr:nth-child(even) {
+  background: var(--bg-row-alt);
+}
+
+table.data tbody tr:hover {
+  background: var(--bg-row-hover);
+}
+
+table.grants td.grant-cell {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.grant-mark {
+  color: var(--fg-data);
+}
+
+/* ===== Alerts & notices ===== */
+.alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: var(--gap);
+}
+
+.alert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--fg-alert);
+  background: rgba(255, 92, 108, 0.1);
+  color: var(--fg-primary);
+}
+
+.alert-level {
+  font-family: var(--font-display);
+  font-size: 10px;
+  color: var(--fg-alert);
+  text-transform: uppercase;
+}
+
+.notice {
+  margin: var(--gap) 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-hi);
+  background: var(--bg-elevated);
+  color: var(--fg-amber);
+}
+
+.notice-audit-missing {
+  border-color: var(--fg-alert);
+  color: var(--fg-alert);
+}
+
+/* ===== Mailbox detail, messages & fold clamping ===== */
+.detail {
+  margin-top: var(--gap);
+  padding-top: var(--gap);
+  border-top: 1px solid var(--border-hi);
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0 0 var(--gap) 0;
+  font-family: var(--font-mono);
+}
+
+.kv dt {
+  color: var(--fg-muted);
+}
+
+.kv dd {
+  margin: 0;
+  color: var(--fg-data);
+}
+
+.messages,
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.message-card,
+.search-hit {
+  padding: 10px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--bevel-in);
+}
+
+.message-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+}
+
+.message-seq {
+  color: var(--fg-amber);
+}
+
+.message-sender {
+  color: var(--fg-cyan);
+}
+
+.message-body,
+.hit-snippet {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--fg-data);
+  font-family: var(--font-mono);
+  font-size: var(--fs-base);
+}
+
+.message-body.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--msg-clamp);
+  overflow: hidden;
+}
+
+.message-body.is-expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+/* Collapsible raw JSON / payload panels */
+.message-payload,
+details.raw-panel {
+  margin-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+  padding-top: 6px;
+}
+
+.message-payload summary,
+details.raw-panel summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+
+.message-payload-body {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--fg-amber);
+  font-size: var(--fs-sm);
+}
+
+.message-receipts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.receipt-pill {
+  display: inline-flex;
+  gap: 5px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+
+.receipt-state {
+  color: var(--fg-ok);
+}
+
+/* ===== Hostile control-character token badges ===== */
+.ctrl-token,
+.hostile-flag,
+.hostile-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  margin: 0 2px;
+  border: 1px solid var(--fg-alert);
+  background: rgba(255, 92, 108, 0.18);
+  color: var(--fg-alert);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  vertical-align: baseline;
+}
+
+.hostile-char {
+  font-weight: 700;
+}
+
+/* ===== Sparkline bars ===== */
+.spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 44px;
+  padding: 4px;
+  margin-bottom: var(--gap);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.spark-bar {
+  flex: 1 1 0;
+  min-width: 3px;
+  height: 10%;
+  background: var(--fg-cyan);
+}
+
+.spark-bar.spark-h-0 { height: 4%; opacity: 0.35; }
+.spark-bar.spark-h-1 { height: 15%; }
+.spark-bar.spark-h-2 { height: 28%; }
+.spark-bar.spark-h-3 { height: 42%; }
+.spark-bar.spark-h-4 { height: 56%; }
+.spark-bar.spark-h-5 { height: 70%; }
+.spark-bar.spark-h-6 { height: 85%; }
+.spark-bar.spark-h-7 { height: 100%; }
+.spark-bar.is-error { background: var(--fg-alert); }
+
+/* ===== Footer greetz marquee ===== */
+.greetz {
+  margin-top: auto;
+  padding: 5px 12px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-hi);
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--fg-chrome);
+}
+
+.marquee {
+  overflow: hidden;
+}
+
+.marquee-text {
+  display: inline-block;
+}
+
+/* ===== Settings drawer & dialogs ===== */
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(340px, 92vw);
+  padding: 16px;
+  z-index: 40;
+  overflow-y: auto;
+}
+
+#settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#settings-form label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--fg-primary);
+  font-size: var(--fs-sm);
+}
+
+dialog {
+  padding: 16px;
+  max-width: min(560px, 92vw);
+  color: var(--fg-primary);
+}
+
+dialog::backdrop {
+  background: rgba(3, 6, 14, 0.72);
+}
+
+dialog form[method="dialog"] {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ==========================================================================
+   Crackware Effects (opt-in via data-effects="chrome" | "full")
+   Automatically disabled in plain theme, effects="off", or reduced motion.
+   ========================================================================== */
+
+@keyframes greetz-scroll {
+  0% { transform: translateX(100%); }
+  100% { transform: translateX(-100%); }
+}
+
+@keyframes copper-shift {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+@keyframes window-pop {
+  0% { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+/* Chrome-only effects */
+[data-theme="crackware"][data-effects="chrome"] .masthead,
+[data-theme="crackware"][data-effects="full"] .masthead {
+  background:
+    radial-gradient(circle at 12% 30%, rgba(255, 255, 255, 0.25) 1px, transparent 2px),
+    radial-gradient(circle at 72% 70%, rgba(114, 239, 255, 0.3) 1px, transparent 2px),
+    linear-gradient(90deg, #1b2f7a 0%, #4a1c8c 25%, #9b1665 50%, #1c5b8c 75%, #1b2f7a 100%);
+  background-size: 90px 40px, 120px 50px, 200% 100%;
+  animation: copper-shift 14s linear infinite;
+}
+
+[data-theme="crackware"][data-effects="chrome"] .masthead::after,
+[data-theme="crackware"][data-effects="full"] .masthead::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.18) 0px,
+    rgba(0, 0, 0, 0.18) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+[data-theme="crackware"][data-effects="chrome"] .marquee-text,
+[data-theme="crackware"][data-effects="full"] .marquee-text {
+  padding-left: 100%;
+  animation: greetz-scroll 24s linear infinite;
+}
+
+[data-theme="crackware"][data-effects="chrome"] .drawer:not([hidden]),
+[data-theme="crackware"][data-effects="full"] .drawer:not([hidden]),
+[data-theme="crackware"][data-effects="chrome"] dialog[open],
+[data-theme="crackware"][data-effects="full"] dialog[open] {
+  animation: window-pop 160ms steps(4, end);
+}
+
+/* Full effects: subtle CRT scanlines over entire viewport (never animates tables) */
+[data-theme="crackware"][data-effects="full"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.14) 0px,
+    rgba(0, 0, 0, 0.14) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+/* Hard kill switch for plain theme, effects="off", and reduced motion */
+[data-theme="plain"] .masthead,
+[data-theme="plain"] .marquee-text,
+[data-theme="plain"] .drawer,
+[data-theme="plain"] dialog,
+[data-effects="off"] .masthead,
+[data-effects="off"] .marquee-text,
+[data-effects="off"] .drawer,
+[data-effects="off"] dialog {
+  animation: none !important;
+}
+
+[data-theme="plain"] .masthead::after,
+[data-theme="plain"] body::after,
+[data-effects="off"] .masthead::after,
+[data-effects="off"] body::after {
+  content: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .masthead,
+  .marquee-text,
+  .drawer,
+  dialog {
+    animation: none !important;
+  }
+
+  .masthead::after,
+  body::after {
+    content: none !important;
+  }
+}
