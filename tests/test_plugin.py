@@ -173,3 +173,36 @@ class PluginTest(unittest.TestCase):
             del env['A2A_CLAUDE_SESSION']
             env['A2A_PROFILE'] = '../work'
             self.assertEqual(call('bound',session=first)['code'],'session_not_opted_in')
+
+    def test_claude_session_id_keys_state_with_default_profile(self):
+        with mailbox_server() as (root, token, origin, audit):
+            config = root / 'config'
+            write_profile(config,'default',origin,token)
+            base = {'PATH':os.environ['PATH'],'HOME':str(root),'A2A_CONFIG_DIR':str(config),
+                    'A2A_STATE_DIR':str(root/'state'),'A2A_ALLOW_LOOPBACK_TEST':'1'}
+            first, second = str(uuid4()), str(uuid4())
+
+            def run(mode, payload, session=None):
+                env = dict(base,CLAUDE_CODE_SESSION_ID=session) if session else base
+                return subprocess.run([sys.executable,str(PLUGIN),mode],input=payload,
+                                      capture_output=True,text=True,env=env,check=True).stdout
+
+            def call(session, name, **arguments):
+                req = {'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':name,'arguments':arguments}}
+                return json.loads(json.loads(run('mcp',json.dumps(req)+'\n',session))['result']['content'][0]['text'])
+
+            def hook(session):
+                return run('hook',json.dumps({'session_id':session,'hook_event_name':'UserPromptSubmit'}))
+
+            self.assertEqual(call(None,'doctor')['code'],'session_not_opted_in')
+            self.assertEqual(call('not-a-uuid','doctor')['code'],'session_not_opted_in')
+            self.assertEqual(hook(first),'')
+            self.assertEqual(audit,[])
+            self.assertTrue(call(first,'doctor')['ok'])
+            box = call(first,'open_sticky',key='open')['id']
+            self.assertEqual(call(first,'bound')['mailboxes'],[box])
+            self.assertEqual(call(second,'bound')['mailboxes'],[])
+            call(first,'send',mailbox=box,key='send',text='PRIVATE BODY')
+            self.assertIn('MCP',hook(first))
+            self.assertEqual(hook(second),'')
+

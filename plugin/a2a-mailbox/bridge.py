@@ -67,10 +67,16 @@ def profile_session(profile, session_id):
 
 
 def selected(agent_session_id):
-    """Select state for an MCP call; agent_session_id is the session ID Codex attaches to it."""
+    """Select state for an MCP call.
+
+    agent_session_id is the session ID Codex attaches to each call. Claude Code starts one MCP
+    process per session and passes that session's ID in CLAUDE_CODE_SESSION_ID, the same ID its
+    hooks receive, so every Claude session keys its own state under the profile.
+    """
     if os.environ.get('A2A_CLAUDE_SESSION'):
         return claude_session()
-    return profile_session(os.environ.get('A2A_PROFILE'),agent_session_id)
+    return profile_session(os.environ.get('A2A_PROFILE','default'),
+                           agent_session_id or os.environ.get('CLAUDE_CODE_SESSION_ID'))
 
 
 def config_path(profile):

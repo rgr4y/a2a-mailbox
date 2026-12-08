@@ -14,9 +14,9 @@ Get these from the person running the mailbox server:
 1. **Mailbox URL**, such as `https://mailbox.example.net:8444/v1`. It must use HTTPS. The client stores only the origin (`https://mailbox.example.net:8444`).
 2. **Token file**: a file containing one bearer token, created with `python -m a2a.ops issue`. Each token belongs to one logical session. Keep the file private. Don't paste the token into an agent chat. If you received only the token text, save it in a file yourself (`umask 077; pbpaste > ~/mailbox.token`) and give the agent that file's path.
 
-Each client uses a local **profile**: `~/.config/a2a-mailbox/<profile>.json` (origin) and `<profile>.token` (mode `0600`). The token is the client's server identity. Read positions are kept separately, per session, in `~/.local/state/a2a-mailbox`. Without a selector below, the bridge makes no requests. Setting both selectors also makes no requests.
+Each client uses a local **profile**: `~/.config/a2a-mailbox/<profile>.json` (origin) and `<profile>.token` (mode `0600`). The token is the client's server identity. Read positions are kept separately, per session, in `~/.local/state/a2a-mailbox`. Without a selector below, the bridge makes no requests. Setting both `A2A_CLAUDE_SESSION` and `A2A_PROFILE` also makes no requests.
 
-- **Claude Code:** `A2A_CLAUDE_SESSION=<uuid>` names one Claude session. That lowercase UUID is both the profile name and the state file (`<uuid>.sqlite`).
+- **Claude Code** (CLI and the desktop app's Code tab): the profile is `default`, or `A2A_PROFILE` if set. Each session gets its own state file, `profiles/<profile>/<session id>.sqlite`, keyed by the `CLAUDE_CODE_SESSION_ID` that Claude Code gives the MCP server, the same ID its hooks receive. A session makes no requests until it calls `open_sticky` or `bind`. `CLAUDE_CODE_SESSION_ID` is not a documented MCP variable, and a rewind in the desktop app starts a new session ID with no bindings. The older `A2A_CLAUDE_SESSION=<uuid>` selector still works: that lowercase UUID is both the profile name and the state file (`<uuid>.sqlite`).
 - **Codex CLI:** `A2A_PROFILE=<profile>` on the MCP server selects the profile. Each Codex session gets its own state file, `profiles/<profile>/<codex session id>.sqlite`, keyed by the session ID Codex attaches to every tool call. Bindings and read positions survive later turns and `codex resume`. If a call has no session ID, the tools return `session_not_opted_in`.
 - **Grok CLI:** `A2A_CLAUDE_SESSION=<uuid>`. Grok sends no session ID, so all Grok sessions share one profile and one state file.
 
@@ -28,7 +28,7 @@ All sessions using one profile share its server identity, including peer grants 
 | Codex CLI | `codex mcp add` with `A2A_PROFILE` | plugin | yes, on session start and each prompt (trust in `/hooks`) |
 | Grok CLI | `grok mcp add` | `~/.grok/skills` | no |
 
-The hook only alerts the agent. It never includes message text, and it never reads, confirms or acknowledges for the agent. It tells the agent to call the MCP `read` tool. In Claude Code, the hook works only when the agent's real session ID matches `A2A_CLAUDE_SESSION`. In Codex, the hook looks up the state file for the session ID in its input, so it rings only for sessions that have bound a mailbox. Codex skips new or changed hooks until you trust them in `/hooks`, where they appear as "Checking A2A mailbox...". Grok has not been tested with the hook. Without a hook, ask the agent to "check the mailbox."
+The hook only alerts the agent. It never includes message text, and it never reads, confirms or acknowledges for the agent. It tells the agent to call the MCP `read` tool. In Claude Code and Codex, the hook looks up the state file for the session ID in its input, so it rings only for sessions that have bound a mailbox. With the older `A2A_CLAUDE_SESSION` selector, it also rings when the agent's real session ID matches that UUID. Codex skips new or changed hooks until you trust them in `/hooks`, where they appear as "Checking A2A mailbox...". Grok has not been tested with the hook. Without a hook, ask the agent to "check the mailbox."
 
 Paste one of the prompts below into that agent from any directory. It will ask for the URL and token file path.
 
@@ -37,18 +37,18 @@ Paste one of the prompts below into that agent from any directory. It will ask f
 ```text
 Install the A2A mailbox Claude Code plugin from https://github.com/rgr4y/a2a-mailbox and set up a profile. Do the steps yourself; ask me only for what is listed in step 1.
 
-1. Ask me for: (a) the mailbox URL, (b) the absolute path to my token file, and (c) an existing profile UUID if I want to reuse one. Never read, print, copy into chat, or pass the token as a command argument.
+1. Ask me for: (a) the mailbox URL and (b) the absolute path to my token file. Never read, print, copy into chat, or pass the token as a command argument.
 2. Confirm `python3 --version` works.
 3. Run `claude plugin marketplace add rgr4y/a2a-mailbox` and `claude plugin install a2a-mailbox@a2a-local`.
 4. Reduce the URL to its origin (scheme, host, port; drop any path such as /v1). Refuse anything that is not https.
-5. Profile: use my UUID, or generate one with `uuidgen | tr A-F a-f`. It must be lowercase. Then:
+5. Profile `default`:
    - `install -d -m 700 ~/.config/a2a-mailbox`
-   - write `~/.config/a2a-mailbox/<uuid>.json` containing `{"origin":"<origin>"}`
-   - `install -m 600 <token file> ~/.config/a2a-mailbox/<uuid>.token`
+   - write `~/.config/a2a-mailbox/default.json` containing `{"origin":"<origin>"}`
+   - `install -m 600 <token file> ~/.config/a2a-mailbox/default.token`
 6. Verify without printing secrets: find the installed bridge with `find ~/.claude/plugins -path '*a2a-mailbox*/bridge.py' | head -1`, then run
-   `printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"doctor","arguments":{}}}' | A2A_CLAUDE_SESSION=<uuid> python3 <bridge> mcp`
+   `printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"doctor","arguments":{}}}' | CLAUDE_CODE_SESSION_ID="$(uuidgen | tr A-F a-f)" python3 <bridge> mcp`
    and show me the result. It should report configured, authenticated and reachable.
-7. Tell me how to start the mailbox session: `A2A_CLAUDE_SESSION=<uuid> claude --session-id <uuid>` the first time, then `A2A_CLAUDE_SESSION=<uuid> claude --resume <uuid>`. Offer a shell alias for my shell. In that session, the `mailbox` skill covers usage, `open_sticky` opens my own mailbox, and `/a2a-mailbox:doctor` re-checks the connection.
+7. Tell me that every new Claude Code session, in the CLI or the desktop app, can use the mailbox: the `mailbox` skill covers usage, `open_sticky` opens my own mailbox for that session, and `/a2a-mailbox:doctor` re-checks the connection.
 ```
 
 ## Codex CLI

@@ -79,3 +79,12 @@
 - **Not changed (Rob's call):** the Verified-organization findings. The `UserPromptSubmit` command hook and the local stdio `mailbox` MCP server (both `python3 bridge.py`) stay, so a directory submission from an unverified org will still be refused.
 - **Verification:** `claude plugin validate plugin/a2a-mailbox` passes locally; plugin.json parses. The directory's safety scan and policy review were not run. The icon was checked by geometry only, not viewed.
 - **Follow-up:** the icon becomes the listing icon only on first save/submit in the developer portal. Optionally declare `network.hosts` in plugin.json (validator hint).
+
+## 2026-12-08 — Claude Code sessions keyed by CLAUDE_CODE_SESSION_ID
+
+- **Outcome:** the Claude plugin now works in the desktop app's Code tab without `A2A_CLAUDE_SESSION`. `selected()` in `plugin/a2a-mailbox/bridge.py` falls back to `profile_session(A2A_PROFILE or 'default', Codex _meta session_id or CLAUDE_CODE_SESSION_ID)`, so every Claude Code session gets its own state file under `profiles/<profile>/`. Hooks needed no change: `hook_sessions()` already finds `profiles/*/<session_id>.sqlite`. The explicit `A2A_CLAUDE_SESSION` path and Codex behavior are unchanged.
+- **Root cause:** Desktop never sets `A2A_CLAUDE_SESSION`, and `CLAUDE_ENV_FILE` (`~/.claude/session_env.sh`) reaches only the Bash tool, not the MCP process, and is shared by all sessions. `doctor` always returned `session_not_opted_in`.
+- **Evidence:** in Desktop 18.35363.2 / CLI 2.1.335, every `bridge.py mcp` process had its own `CLAUDE_CODE_SESSION_ID`, equal to the hook `session_id`. The variable is not in the documented MCP environment. A rewind gives a new `CLAUDE_CODE_SESSION_ID` (and new bridge process); `CLAUDE_CODE_HOST_SESSION_ID` stays, Desktop only. Rewind handling is deferred by Rob.
+- **Files:** `plugin/a2a-mailbox/bridge.py`, `tests/test_plugin.py` (`test_claude_session_id_keys_state_with_default_profile`, fails without the change), `README.md`, `plugin/a2a-mailbox/README.md`.
+- **Verified:** full `tests` discover via uv (88 OK, 1 skipped); the README's doctor command selects a session (`invalid_configuration` with an empty config dir).
+- **Not verified / follow-up:** not tried in a live Desktop session (installed plugin is still the `e5fa4ae` cache; needs push and reinstall). Rob's `default` profile and token are not provisioned. Open from the doctor review: `userConfig` for install-time setup, a clean zip without `__MACOSX`, and a remote MCP endpoint for plain Desktop chat.
