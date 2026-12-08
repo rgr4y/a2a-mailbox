@@ -83,6 +83,11 @@ Findings (verified against vendor docs on 2026-12-08):
 2. **Is a public tunnel URL acceptable as the security boundary?** That would mean bearer tokens over HTTPS, with no network-level restriction. Without Tailscale, that is the boundary.
 3. **Where is `install.sh` served from?** A GitHub raw URL, or the mailbox server itself (`/install.sh`), so the join URL and the installer come from the same place?
 
-## Still to research (next loop iterations)
+## Research status
 
-- Whether launchd user agents can start without a login prompt, and the exact `launchctl bootstrap` commands.
+The loop stopped on 2026-12-08. No major question remains that research alone can answer. Small items for whoever builds this:
+- Verify `loginctl enable-linger` for Linux servers that should outlive logout.
+- Test the launchd plist live on a spare account.
+- Settle invite-code details: length, TTL, rate limit on `/v1/enroll`. These are design calls rather than research.
+
+The three open questions above are Rob's.
