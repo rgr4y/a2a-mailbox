@@ -1,0 +1,1156 @@
+"use strict";
+
+(function () {
+  const STORAGE_KEY = "a2a_console_prefs_v1";
+  const PAGES = ["overview", "mailbox", "sessions", "activity", "search", "requests", "system"];
+  const MAX_PAYLOAD_DEPTH = 8;
+  const MAX_PAYLOAD_CHARS = 16384;
+
+  const DEFAULT_PREFS = {
+    theme: "crackware",
+    density: "comfortable",
+    poll: 10,
+    effects: true,
+    effectsMode: "chrome",
+    sound: false,
+    marquee: false,
+    timeMode: "relative",
+    idMode: "short",
+  };
+
+  const state = {
+    authed: false,
+    page: "overview",
+    mailboxId: null,
+    mailboxCursor: null,
+    activityCursor: null,
+    requestsCursor: null,
+    pollTimer: null,
+    lastMsgCount: null,
+    pendingG: false,
+    pendingGTimer: null,
+    selectedRowIdx: -1,
+    prefs: Object.assign({}, DEFAULT_PREFS),
+  };
+
+  const audio = {
+    ctx: null,
+    timer: null,
+    step: 0,
+    notes: [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 293.66, 349.23],
+  };
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function cloneTemplate(id) {
+    const tpl = $(id);
+    return tpl.content.cloneNode(true);
+  }
+
+  function clearNode(node) {
+    if (node) {
+      node.replaceChildren();
+    }
+  }
+
+  function appendNotice(container, title, text) {
+    const frag = cloneTemplate("tpl-notice");
+    frag.querySelector(".notice-title").textContent = title;
+    frag.querySelector(".notice-text").textContent = text;
+    container.appendChild(frag);
+  }
+
+  // ---- Hostile text & payload safety ----------------------------------------
+
+  function isHostileCodePoint(cp) {
+    if (cp === 0x09 || cp === 0x0a) {
+      return false;
+    }
+    if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) {
+      return "CTRL";
+    }
+    if (
+      (cp >= 0x202a && cp <= 0x202e) ||
+      (cp >= 0x2066 && cp <= 0x2069) ||
+      cp === 0x200e ||
+      cp === 0x200f
+    ) {
+      return "BIDI";
+    }
+    if ((cp >= 0x200b && cp <= 0x200d) || cp === 0xfeff) {
+      return "ZW";
+    }
+    return false;
+  }
+
+  function sanitizeHostileText(input) {
+    const str = input == null ? "" : String(input);
+    const out = [];
+    const seen = new Map();
+    for (const ch of str) {
+      const cp = ch.codePointAt(0);
+      const kind = isHostileCodePoint(cp);
+      if (kind) {
+        const hex = cp.toString(16).toUpperCase().padStart(4, "0");
+        const token = "\u27E8U+" + hex + "\u27E9";
+        out.push(token);
+        if (!seen.has(token)) {
+          seen.set(token, kind);
+        }
+      } else {
+        out.push(ch);
+      }
+    }
+    const flags = [];
+    seen.forEach(function (label, token) {
+      flags.push({ token: token, label: label });
+    });
+    return { text: out.join(""), flags: flags };
+  }
+
+  function pruneDepth(val, depth) {
+    if (val === null || typeof val !== "object") {
+      return val;
+    }
+    if (depth >= MAX_PAYLOAD_DEPTH) {
+      return "[max depth]";
+    }
+    if (Array.isArray(val)) {
+      return val.map(function (item) {
+        return pruneDepth(item, depth + 1);
+      });
+    }
+    const copy = {};
+    const keys = Object.keys(val);
+    for (let i = 0; i < keys.length; i += 1) {
+      copy[keys[i]] = pruneDepth(val[keys[i]], depth + 1);
+    }
+    return copy;
+  }
+
+  function formatPayload(data) {
+    if (data == null) {
+      return "";
+    }
+    let text;
+    try {
+      text = JSON.stringify(pruneDepth(data, 0), null, 2);
+    } catch {
+      text = String(data);
+    }
+    if (text.length > MAX_PAYLOAD_CHARS) {
+      text = text.slice(0, MAX_PAYLOAD_CHARS) + "\n...[truncated]";
+    }
+    return sanitizeHostileText(text).text;
+  }
+
+  function shortId(id) {
+    if (!id) {
+      return "--";
+    }
+    const s = String(id);
+    if (state.prefs.idMode === "full" || s.length <= 12) {
+      return s;
+    }
+    return s.slice(0, 8) + "\u2026" + s.slice(-4);
+  }
+
+  function formatTime(ms) {
+    if (ms == null) {
+      return "--";
+    }
+    const d = new Date(Number(ms));
+    if (Number.isNaN(d.getTime())) {
+      return "--";
+    }
+    if (state.prefs.timeMode === "utc") {
+      return d.toISOString().replace("T", " ").slice(0, 19) + "Z";
+    }
+    if (state.prefs.timeMode === "local") {
+      return d.toLocaleString();
+    }
+    const diffS = Math.round((Date.now() - d.getTime()) / 1000);
+    if (Math.abs(diffS) < 60) {
+      return diffS >= 0 ? diffS + "s ago" : "in " + Math.abs(diffS) + "s";
+    }
+    const diffM = Math.round(diffS / 60);
+    if (Math.abs(diffM) < 60) {
+      return diffM >= 0 ? diffM + "m ago" : "in " + Math.abs(diffM) + "m";
+    }
+    const diffH = Math.round(diffM / 60);
+    if (Math.abs(diffH) < 48) {
+      return diffH >= 0 ? diffH + "h ago" : "in " + Math.abs(diffH) + "h";
+    }
+    return d.toISOString().slice(0, 16).replace("T", " ");
+  }
+
+  function setTimeEl(el, ms) {
+    if (!el) {
+      return;
+    }
+    el.textContent = formatTime(ms);
+    if (ms != null) {
+      const d = new Date(Number(ms));
+      if (!Number.isNaN(d.getTime())) {
+        el.setAttribute("datetime", d.toISOString());
+        el.title = d.toISOString();
+      }
+    }
+  }
+
+  function formatBytes(n) {
+    if (n == null) {
+      return "--";
+    }
+    if (n < 1024) {
+      return n + " B";
+    }
+    if (n < 1024 * 1024) {
+      return (n / 1024).toFixed(1) + " KiB";
+    }
+    return (n / (1024 * 1024)).toFixed(2) + " MiB";
+  }
+
+  // ---- Preferences (localStorage + ?view=) ----------------------------------
+
+  function decodeViewParam() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const raw = params.get("view");
+      if (!raw) {
+        return null;
+      }
+      const b64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+      const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+      return JSON.parse(atob(b64 + pad));
+    } catch {
+      return null;
+    }
+  }
+
+  function loadPrefs(serverDefaults) {
+    const merged = Object.assign({}, DEFAULT_PREFS);
+    if (serverDefaults && typeof serverDefaults === "object") {
+      if (serverDefaults.theme) {
+        merged.theme = serverDefaults.theme;
+      }
+      if (serverDefaults.density) {
+        merged.density = serverDefaults.density;
+      }
+      if (typeof serverDefaults.poll_s === "number") {
+        merged.poll = serverDefaults.poll_s;
+      }
+      if (typeof serverDefaults.effects === "boolean") {
+        merged.effects = serverDefaults.effects;
+      }
+      if (typeof serverDefaults.sound === "boolean") {
+        merged.sound = serverDefaults.sound;
+      }
+      if (typeof serverDefaults.marquee === "boolean") {
+        merged.marquee = serverDefaults.marquee;
+      }
+    }
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        Object.assign(merged, JSON.parse(saved));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const overlay = decodeViewParam();
+    if (overlay && typeof overlay === "object") {
+      Object.assign(merged, overlay);
+    }
+    state.prefs = merged;
+    applyPrefs();
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.prefs));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function applyPrefs() {
+    const root = document.documentElement;
+    root.setAttribute("data-theme", state.prefs.theme === "plain" ? "plain" : "crackware");
+    root.setAttribute("data-density", state.prefs.density || "comfortable");
+    const fx = state.prefs.effects ? (state.prefs.effectsMode || "chrome") : "off";
+    root.setAttribute("data-effects", fx);
+
+    const greetz = document.querySelector(".greetz");
+    if (greetz) {
+      greetz.hidden = !state.prefs.marquee;
+    }
+
+    const themeEl = $("set-theme");
+    if (themeEl) {
+      themeEl.value = state.prefs.theme;
+    }
+    const densityEl = $("set-density");
+    if (densityEl) {
+      densityEl.value = state.prefs.density;
+    }
+    const pollEl = $("set-poll");
+    if (pollEl) {
+      pollEl.value = String(state.prefs.poll);
+    }
+    const fxEl = $("set-effects");
+    if (fxEl) {
+      fxEl.checked = Boolean(state.prefs.effects);
+    }
+    const soundEl = $("set-sound");
+    if (soundEl) {
+      soundEl.checked = Boolean(state.prefs.sound);
+    }
+    const marqueeEl = $("set-marquee");
+    if (marqueeEl) {
+      marqueeEl.checked = Boolean(state.prefs.marquee);
+    }
+
+    if (state.prefs.sound && state.authed) {
+      startAudio();
+    } else {
+      stopAudio();
+    }
+  }
+
+  // ---- WebAudio procedural chiptune -----------------------------------------
+
+  function playTone(freq, durationS, type, gainVal) {
+    if (!audio.ctx) {
+      return;
+    }
+    const now = audio.ctx.currentTime;
+    const osc = audio.ctx.createOscillator();
+    const gain = audio.ctx.createGain();
+    osc.type = type || "square";
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(gainVal || 0.03, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationS);
+    osc.connect(gain);
+    gain.connect(audio.ctx.destination);
+    osc.start(now);
+    osc.stop(now + durationS);
+  }
+
+  function startAudio() {
+    if (audio.timer) {
+      return;
+    }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) {
+      return;
+    }
+    try {
+      if (!audio.ctx) {
+        audio.ctx = new Ctx();
+      }
+      if (audio.ctx.state === "suspended") {
+        audio.ctx.resume();
+      }
+      audio.timer = window.setInterval(function () {
+        if (document.hidden || !state.prefs.sound) {
+          return;
+        }
+        const freq = audio.notes[audio.step % audio.notes.length];
+        audio.step += 1;
+        playTone(freq, 0.14, "square", 0.02);
+      }, 220);
+    } catch {
+      // audio blocked until user gesture
+    }
+  }
+
+  function stopAudio() {
+    if (audio.timer) {
+      window.clearInterval(audio.timer);
+      audio.timer = null;
+    }
+  }
+
+  function playBlip() {
+    if (state.prefs.sound && audio.ctx && !document.hidden) {
+      playTone(880, 0.09, "triangle", 0.05);
+    }
+  }
+
+  // ---- API helper -----------------------------------------------------------
+
+  async function apiGet(path) {
+    const resp = await fetch(path, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    if (resp.status === 401) {
+      showLogin();
+      return null;
+    }
+    if (!resp.ok) {
+      throw new Error("HTTP " + resp.status);
+    }
+    return resp.json();
+  }
+
+  function showLogin() {
+    state.authed = false;
+    stopPolling();
+    stopAudio();
+    $("app-view").hidden = true;
+    $("login-view").hidden = false;
+    const tok = $("login-token");
+    if (tok) {
+      tok.focus();
+    }
+  }
+
+  function showApp() {
+    state.authed = true;
+    $("login-view").hidden = true;
+    $("app-view").hidden = false;
+    startPolling();
+    if (state.prefs.sound) {
+      startAudio();
+    }
+  }
+
+  // ---- Status bar -----------------------------------------------------------
+
+  function updateStatusBar(data) {
+    $("status-api").textContent = "OK";
+    if (typeof data.live_count === "number") {
+      $("status-mailboxes").textContent = String(data.live_count);
+    }
+    if (typeof data.unacked_total === "number") {
+      $("status-messages").textContent = data.unacked_total + " unacked";
+    }
+    if (typeof data.audit_available === "boolean") {
+      $("status-audit").textContent = data.audit_available ? "ON" : "OFF";
+    }
+    setTimeEl($("status-updated"), Date.now());
+  }
+
+  // ---- Renderers ------------------------------------------------------------
+
+  function renderMailboxRow(box) {
+    const frag = cloneTemplate("tpl-mailbox-row");
+    const link = frag.querySelector(".mailbox-link");
+    link.textContent = shortId(box.id);
+    link.title = box.id;
+    link.href = "#/mailbox/" + encodeURIComponent(box.id);
+    frag.querySelector(".mailbox-state").textContent = box.state || "--";
+    const names = (box.participants || []).map(function (p) {
+      return p.session;
+    });
+    frag.querySelector(".mailbox-participants").textContent = names.join(", ") || "--";
+    frag.querySelector(".mailbox-count").textContent =
+      String(box.messages || 0) + (box.unacked ? " (" + box.unacked + " unacked)" : "");
+    setTimeEl(frag.querySelector(".mailbox-last"), box.last_activity_at || box.created_at);
+    return frag;
+  }
+
+  async function loadOverview() {
+    const data = await apiGet("/api/overview");
+    if (!data) {
+      return;
+    }
+    if (data.defaults && !localStorage.getItem(STORAGE_KEY)) {
+      loadPrefs(data.defaults);
+    }
+    updateStatusBar(data);
+
+    const totalMsgs = (data.mailboxes || []).reduce(function (acc, b) {
+      return acc + (b.messages || 0);
+    }, 0);
+    if (state.lastMsgCount !== null && totalMsgs > state.lastMsgCount) {
+      playBlip();
+    }
+    state.lastMsgCount = totalMsgs;
+
+    const alertsEl = $("overview-alerts");
+    clearNode(alertsEl);
+    (data.alerts || []).forEach(function (al) {
+      const frag = cloneTemplate("tpl-alert-row");
+      frag.querySelector(".alert-level").textContent = String(al.kind || "ALERT").toUpperCase();
+      frag.querySelector(".alert-text").textContent =
+        al.message || al.detail || al.kind || "Attention required";
+      const link = frag.querySelector(".alert-link");
+      if (al.mailbox) {
+        link.textContent = shortId(al.mailbox);
+        link.href = "#/mailbox/" + encodeURIComponent(al.mailbox);
+      } else {
+        link.hidden = true;
+      }
+      alertsEl.appendChild(frag);
+    });
+
+    const tbody = $("overview-mailboxes");
+    clearNode(tbody);
+    (data.mailboxes || []).forEach(function (box) {
+      tbody.appendChild(renderMailboxRow(box));
+    });
+    if (!data.mailboxes || data.mailboxes.length === 0) {
+      appendNotice(alertsEl, "IDLE", "No live mailboxes.");
+    }
+  }
+
+  async function loadMailboxList() {
+    const st = $("mailbox-state").value;
+    const qs = st ? "?state=" + encodeURIComponent(st) : "";
+    const data = await apiGet("/api/mailboxes" + qs);
+    if (!data) {
+      return;
+    }
+    const tbody = $("mailbox-list");
+    clearNode(tbody);
+    (data.items || []).forEach(function (box) {
+      tbody.appendChild(renderMailboxRow(box));
+    });
+  }
+
+  function renderMessageCard(msg) {
+    const frag = cloneTemplate("tpl-message-card");
+    frag.querySelector(".message-seq").textContent = "#" + msg.seq;
+    frag.querySelector(".message-sender").textContent = msg.sender || "--";
+    setTimeEl(frag.querySelector(".message-time"), msg.created_at);
+
+    const safe = sanitizeHostileText(msg.text || "");
+    frag.querySelector(".message-body").textContent = safe.text;
+
+    const badgesEl = frag.querySelector(".message-badges");
+    safe.flags.forEach(function (flag) {
+      const b = cloneTemplate("tpl-hostile-badge");
+      b.querySelector(".hostile-char").textContent = flag.token;
+      b.querySelector(".hostile-label").textContent = flag.label;
+      badgesEl.appendChild(b);
+    });
+
+    const payloadDetails = frag.querySelector(".message-payload");
+    if (msg.data != null) {
+      frag.querySelector(".message-payload-body").textContent = formatPayload(msg.data);
+    } else {
+      payloadDetails.hidden = true;
+    }
+
+    const receiptsEl = frag.querySelector(".message-receipts");
+    (msg.receipts || []).forEach(function (r) {
+      const pill = cloneTemplate("tpl-receipt-pill");
+      pill.querySelector(".receipt-session").textContent = r.session;
+      pill.querySelector(".receipt-state").textContent =
+        r.received_at ? "ack " + formatTime(r.received_at) : "unacked";
+      receiptsEl.appendChild(pill);
+    });
+    return frag;
+  }
+
+  async function loadMailboxDetail(mailboxId, append) {
+    const cursor = append && state.mailboxCursor ? "?after=" + encodeURIComponent(state.mailboxCursor) : "";
+    const data = await apiGet("/api/mailboxes/" + encodeURIComponent(mailboxId) + "/messages" + cursor);
+    if (!data) {
+      return;
+    }
+    const detail = $("mailbox-detail");
+    detail.hidden = false;
+
+    const box = data.mailbox;
+    $("mailbox-title").textContent = "Mailbox " + box.id + " (" + box.state + ")";
+    const exportLink = $("mailbox-export");
+    exportLink.href = "/api/mailboxes/" + encodeURIComponent(box.id) + "/export";
+    exportLink.setAttribute("download", "mailbox-" + box.id + ".ndjson");
+
+    const headerEl = $("mailbox-header");
+    clearNode(headerEl);
+    appendNotice(headerEl, "TYPE:", box.type + "  OWNER: " + box.owner);
+    appendNotice(headerEl, "MESSAGES:", String(box.messages) + "  UNACKED: " + String(box.unacked || 0));
+
+    const partsEl = $("mailbox-participants");
+    clearNode(partsEl);
+    (box.participants || []).forEach(function (p) {
+      const pill = cloneTemplate("tpl-receipt-pill");
+      pill.querySelector(".receipt-session").textContent = p.session + " (" + p.role + ")";
+      pill.querySelector(".receipt-state").textContent =
+        p.agent + " creds:" + p.active_credentials;
+      partsEl.appendChild(pill);
+    });
+
+    const msgsEl = $("mailbox-messages");
+    if (!append) {
+      clearNode(msgsEl);
+    }
+    (data.items || []).forEach(function (msg) {
+      msgsEl.appendChild(renderMessageCard(msg));
+    });
+    state.mailboxCursor = data.next_cursor || null;
+    $("mailbox-more").hidden = !state.mailboxCursor;
+  }
+
+  async function loadMailboxPage() {
+    await loadMailboxList();
+    if (state.mailboxId) {
+      await loadMailboxDetail(state.mailboxId, false);
+    } else {
+      $("mailbox-detail").hidden = true;
+    }
+  }
+
+  async function loadSessions() {
+    const [sessData, grantData] = await Promise.all([
+      apiGet("/api/sessions"),
+      apiGet("/api/grants"),
+    ]);
+    if (!sessData || !grantData) {
+      return;
+    }
+    $("status-sessions").textContent = String((sessData.items || []).length);
+
+    const tbody = $("sessions-list");
+    clearNode(tbody);
+    (sessData.items || []).forEach(function (s) {
+      const frag = cloneTemplate("tpl-session-row");
+      frag.querySelector(".session-name").textContent = s.id + " (" + s.agent + ")";
+      frag.querySelector(".session-status").textContent =
+        "creds:" + s.active_credentials + " boxes:" + s.live_mailboxes + " sent:" + s.messages_sent;
+      frag.querySelector(".session-created").textContent =
+        s.sticky_mailbox ? shortId(s.sticky_mailbox) : "--";
+      setTimeEl(frag.querySelector(".session-seen"), s.last_activity_at);
+      tbody.appendChild(frag);
+    });
+
+    const gHead = $("grants-head");
+    const gBody = $("grants-list");
+    clearNode(gHead);
+    clearNode(gBody);
+
+    const sessions = grantData.sessions || [];
+    const grantMap = new Set();
+    (grantData.grants || []).forEach(function (g) {
+      grantMap.add(g.owner + "->" + g.peer + ":" + (g.used ? "used" : "grant"));
+    });
+
+    if (sessions.length > 0) {
+      const headRowFrag = cloneTemplate("tpl-system-stat-row");
+      const headRow = headRowFrag.querySelector("tr");
+      headRow.replaceChildren();
+      const corner = cloneTemplate("tpl-grant-cell");
+      corner.querySelector(".grant-mark").textContent = "owner \\ peer";
+      headRow.appendChild(corner);
+      sessions.forEach(function (peer) {
+        const cell = cloneTemplate("tpl-grant-cell");
+        cell.querySelector(".grant-mark").textContent = peer.id;
+        headRow.appendChild(cell);
+      });
+      gHead.appendChild(headRowFrag);
+
+      sessions.forEach(function (owner) {
+        const rowFrag = cloneTemplate("tpl-system-stat-row");
+        const tr = rowFrag.querySelector("tr");
+        tr.replaceChildren();
+        const labelCell = cloneTemplate("tpl-grant-cell");
+        labelCell.querySelector(".grant-mark").textContent = owner.id;
+        tr.appendChild(labelCell);
+        sessions.forEach(function (peer) {
+          const cell = cloneTemplate("tpl-grant-cell");
+          let mark = ".";
+          if (grantMap.has(owner.id + "->" + peer.id + ":used")) {
+            mark = "ACTIVE";
+          } else if (grantMap.has(owner.id + "->" + peer.id + ":grant")) {
+            mark = "ALLOW";
+          }
+          cell.querySelector(".grant-mark").textContent = mark;
+          tr.appendChild(cell);
+        });
+        gBody.appendChild(rowFrag);
+      });
+    }
+  }
+
+  async function loadActivity(append) {
+    const params = new URLSearchParams();
+    const kind = $("activity-kind").value.trim();
+    const sess = $("activity-session").value.trim();
+    if (kind) {
+      params.set("kind", kind);
+    }
+    if (sess) {
+      params.set("session", sess);
+    }
+    if (append && state.activityCursor) {
+      params.set("before", state.activityCursor);
+    }
+    const qs = params.toString();
+    const data = await apiGet("/api/activity" + (qs ? "?" + qs : ""));
+    if (!data) {
+      return;
+    }
+    const tbody = $("activity-list");
+    if (!append) {
+      clearNode(tbody);
+    }
+    (data.items || []).forEach(function (item) {
+      const frag = cloneTemplate("tpl-activity-row");
+      setTimeEl(frag.querySelector(".activity-time"), item.ts);
+      frag.querySelector(".activity-session").textContent = item.session || "--";
+      frag.querySelector(".activity-kind").textContent = item.kind || "--";
+      frag.querySelector(".activity-detail").textContent =
+        "box=" + shortId(item.mailbox) + (item.message ? " msg=" + shortId(item.message) : "");
+      tbody.appendChild(frag);
+    });
+    state.activityCursor = data.next_cursor || null;
+    $("activity-more").hidden = !state.activityCursor;
+  }
+
+  async function loadSearch() {
+    const q = $("search-q").value.trim();
+    const resultsEl = $("search-results");
+    clearNode(resultsEl);
+    if (!q) {
+      appendNotice(resultsEl, "SEARCH", "Enter a query to search recent message bodies.");
+      return;
+    }
+    const data = await apiGet("/api/search?q=" + encodeURIComponent(q));
+    if (!data) {
+      return;
+    }
+    appendNotice(
+      resultsEl,
+      "WINDOW:",
+      "Scanned newest " + data.scanned + " of " + data.window + " messages; " +
+        (data.items || []).length + " hit(s)."
+    );
+    (data.items || []).forEach(function (hit) {
+      const frag = cloneTemplate("tpl-search-hit");
+      const link = frag.querySelector(".hit-mailbox");
+      link.textContent = shortId(hit.mailbox) + " (" + hit.sender + ")";
+      link.href = "#/mailbox/" + encodeURIComponent(hit.mailbox);
+      setTimeEl(frag.querySelector(".hit-time"), hit.created_at);
+      frag.querySelector(".hit-snippet").textContent = sanitizeHostileText(hit.text || "").text;
+      resultsEl.appendChild(frag);
+    });
+  }
+
+  async function loadRequests(append) {
+    const params = new URLSearchParams();
+    const st = $("requests-status").value.trim();
+    const route = $("requests-route").value.trim();
+    if (st) {
+      params.set("status_class", st);
+    }
+    if (route) {
+      params.set("action", route);
+    }
+    if (append && state.requestsCursor) {
+      params.set("before", state.requestsCursor);
+    }
+    const qs = params.toString();
+    const data = await apiGet("/api/requests" + (qs ? "?" + qs : ""));
+    if (!data) {
+      return;
+    }
+    const sparkEl = $("requests-spark");
+    const tbody = $("requests-list");
+    if (!append) {
+      clearNode(sparkEl);
+      clearNode(tbody);
+    }
+    if (!data.available) {
+      sparkEl.appendChild(cloneTemplate("tpl-audit-missing"));
+      $("requests-more").hidden = true;
+      return;
+    }
+    if (!append) {
+      const buckets = data.buckets || [];
+      const maxTotal = buckets.reduce(function (m, b) {
+        return Math.max(m, b.total || 0);
+      }, 1);
+      buckets.forEach(function (b) {
+        const frag = cloneTemplate("tpl-spark-bar");
+        const bar = frag.querySelector(".spark-bar");
+        const lvl = b.total ? Math.max(1, Math.min(7, Math.ceil((b.total / maxTotal) * 7))) : 0;
+        bar.classList.add("spark-h-" + lvl);
+        if (b.errors > 0) {
+          bar.classList.add("is-error");
+        }
+        bar.title = b.total + " req (" + b.errors + " err)";
+        sparkEl.appendChild(frag);
+      });
+    }
+    (data.items || []).forEach(function (req) {
+      const frag = cloneTemplate("tpl-request-row");
+      setTimeEl(frag.querySelector(".request-time"), req.at);
+      frag.querySelector(".request-method").textContent = req.replayed ? "REPLAY" : "API";
+      frag.querySelector(".request-route").textContent =
+        req.action + (req.target ? " " + shortId(req.target) : "");
+      frag.querySelector(".request-status").textContent = String(req.status);
+      frag.querySelector(".request-session").textContent = req.actor || "--";
+      frag.querySelector(".request-ms").textContent = String(req.duration_ms);
+      tbody.appendChild(frag);
+    });
+    state.requestsCursor = data.next_cursor || null;
+    $("requests-more").hidden = !state.requestsCursor;
+  }
+
+  async function loadSystem() {
+    const data = await apiGet("/api/system");
+    if (!data) {
+      return;
+    }
+    const tbody = $("system-stats");
+    clearNode(tbody);
+    const rows = [
+      ["Build", data.build || "--"],
+      ["Audit level", data.audit_level || "--"],
+      ["Database size", formatBytes(data.size_bytes)],
+      ["Journal mode", data.journal_mode || "--"],
+      ["Pages (free)", String(data.page_count) + " (" + String(data.freelist_count) + ")"],
+      ["Cursor key present", data.cursor_key_present ? "yes" : "no"],
+      ["Mailboxes awaiting prune", String(data.prune ? data.prune.awaiting_prune : 0)],
+      ["Oldest message", formatTime(data.oldest_message_at)],
+      ["Newest message", formatTime(data.newest_message_at)],
+    ];
+    if (data.rows) {
+      Object.keys(data.rows).forEach(function (tbl) {
+        rows.push(["Rows: " + tbl, String(data.rows[tbl])]);
+      });
+    }
+    if (data.audit) {
+      rows.push(["Audit size", formatBytes(data.audit.size_bytes)]);
+      rows.push(["Audit rows", String(data.audit.rows)]);
+    } else {
+      rows.push(["Audit database", "not created yet"]);
+    }
+    rows.forEach(function (pair) {
+      const frag = cloneTemplate("tpl-system-stat-row");
+      frag.querySelector(".stat-label").textContent = pair[0];
+      frag.querySelector(".stat-value").textContent = pair[1];
+      tbody.appendChild(frag);
+    });
+  }
+
+  async function refreshActivePage() {
+    if (!state.authed) {
+      return;
+    }
+    try {
+      if (state.page === "overview") {
+        await loadOverview();
+      } else if (state.page === "mailbox") {
+        await loadMailboxPage();
+      } else if (state.page === "sessions") {
+        await loadSessions();
+      } else if (state.page === "activity") {
+        await loadActivity(false);
+      } else if (state.page === "search") {
+        await loadSearch();
+      } else if (state.page === "requests") {
+        await loadRequests(false);
+      } else if (state.page === "system") {
+        await loadSystem();
+      }
+    } catch {
+      $("status-api").textContent = "ERR";
+    }
+  }
+
+  // ---- Routing & polling ----------------------------------------------------
+
+  function parseHash() {
+    const raw = (window.location.hash || "#/overview").replace(/^#\/?/, "");
+    const parts = raw.split("/").filter(Boolean);
+    const page = PAGES.includes(parts[0]) ? parts[0] : "overview";
+    const mailboxId = page === "mailbox" && parts[1] ? decodeURIComponent(parts[1]) : null;
+    return { page: page, mailboxId: mailboxId };
+  }
+
+  function navigateFromHash() {
+    const route = parseHash();
+    state.page = route.page;
+    state.mailboxId = route.mailboxId;
+    state.selectedRowIdx = -1;
+
+    document.querySelectorAll(".tab").forEach(function (tab) {
+      const active = tab.getAttribute("data-page") === state.page;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-current", active ? "page" : "false");
+    });
+    document.querySelectorAll(".page").forEach(function (sec) {
+      sec.hidden = sec.getAttribute("data-page") !== state.page;
+    });
+    if (state.authed) {
+      refreshActivePage();
+    }
+  }
+
+  function stopPolling() {
+    if (state.pollTimer) {
+      window.clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  function startPolling() {
+    stopPolling();
+    const intervalS = Number(state.prefs.poll);
+    if (!intervalS || intervalS < 2) {
+      return;
+    }
+    state.pollTimer = window.setInterval(function () {
+      if (!document.hidden && state.authed) {
+        refreshActivePage();
+      }
+    }, intervalS * 1000);
+  }
+
+  // ---- Keyboard shortcuts ---------------------------------------------------
+
+  function moveRowSelection(delta) {
+    const activeSec = $("page-" + state.page);
+    if (!activeSec) {
+      return;
+    }
+    const rows = Array.from(activeSec.querySelectorAll("tbody tr"));
+    if (rows.length === 0) {
+      return;
+    }
+    rows.forEach(function (r) {
+      r.classList.remove("is-selected");
+    });
+    state.selectedRowIdx = Math.max(0, Math.min(rows.length - 1, state.selectedRowIdx + delta));
+    const row = rows[state.selectedRowIdx];
+    row.classList.add("is-selected");
+    row.scrollIntoView({ block: "nearest" });
+  }
+
+  function handleKeydown(ev) {
+    if (!state.authed) {
+      return;
+    }
+    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      if (ev.key === "Escape") {
+        ev.target.blur();
+      }
+      return;
+    }
+    if (state.pendingG) {
+      state.pendingG = false;
+      window.clearTimeout(state.pendingGTimer);
+      const map = { o: "overview", m: "mailbox", s: "sessions", a: "activity", r: "requests", y: "system" };
+      if (map[ev.key]) {
+        ev.preventDefault();
+        window.location.hash = "#/" + map[ev.key];
+        return;
+      }
+    }
+    if (ev.key === "g") {
+      state.pendingG = true;
+      state.pendingGTimer = window.setTimeout(function () {
+        state.pendingG = false;
+      }, 800);
+      return;
+    }
+    if (ev.key >= "1" && ev.key <= "7") {
+      window.location.hash = "#/" + PAGES[Number(ev.key) - 1];
+      return;
+    }
+    if (ev.key === "/") {
+      ev.preventDefault();
+      window.location.hash = "#/search";
+      window.setTimeout(function () {
+        $("search-q").focus();
+      }, 20);
+      return;
+    }
+    if (ev.key === "r") {
+      refreshActivePage();
+      return;
+    }
+    if (ev.key === "s") {
+      const drawer = $("settings-drawer");
+      drawer.hidden = !drawer.hidden;
+      return;
+    }
+    if (ev.key === "d") {
+      const order = ["compact", "comfortable", "spacious"];
+      const idx = (order.indexOf(state.prefs.density) + 1) % order.length;
+      state.prefs.density = order[idx];
+      savePrefs();
+      applyPrefs();
+      return;
+    }
+    if (ev.key === "?") {
+      $("shortcuts-dialog").showModal();
+      return;
+    }
+    if (ev.key === "j") {
+      moveRowSelection(1);
+      return;
+    }
+    if (ev.key === "k") {
+      moveRowSelection(-1);
+      return;
+    }
+    if (ev.key === "Enter" && state.selectedRowIdx >= 0) {
+      const activeSec = $("page-" + state.page);
+      const rows = activeSec ? activeSec.querySelectorAll("tbody tr") : [];
+      const row = rows[state.selectedRowIdx];
+      const link = row ? row.querySelector("a") : null;
+      if (link) {
+        link.click();
+      }
+      return;
+    }
+    if (ev.key === "Escape") {
+      $("settings-drawer").hidden = true;
+      if ($("shortcuts-dialog").open) {
+        $("shortcuts-dialog").close();
+      }
+      if ($("about-dialog").open) {
+        $("about-dialog").close();
+      }
+    }
+  }
+
+  // ---- Wire DOM events & boot -----------------------------------------------
+
+  function wireEvents() {
+    $("login-form").addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      const errEl = $("login-error");
+      const okEl = $("login-ok");
+      errEl.hidden = true;
+      okEl.hidden = true;
+      const token = $("login-token").value;
+      try {
+        const resp = await fetch("/login", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: token }),
+        });
+        if (!resp.ok) {
+          errEl.textContent = resp.status === 429 ? "Rate limited. Wait a minute." : "Access denied.";
+          errEl.hidden = false;
+          return;
+        }
+        $("login-token").value = "";
+        okEl.hidden = false;
+        showApp();
+        navigateFromHash();
+      } catch {
+        errEl.textContent = "Network error.";
+        errEl.hidden = false;
+      }
+    });
+
+    $("logout").addEventListener("click", async function () {
+      try {
+        await fetch("/logout", { method: "POST", credentials: "same-origin" });
+      } catch {
+        // ignore
+      }
+      showLogin();
+    });
+
+    $("open-settings").addEventListener("click", function () {
+      $("settings-drawer").hidden = !$("settings-drawer").hidden;
+    });
+    $("close-settings").addEventListener("click", function () {
+      $("settings-drawer").hidden = true;
+    });
+    $("open-shortcuts").addEventListener("click", function () {
+      $("shortcuts-dialog").showModal();
+    });
+    $("open-about").addEventListener("click", function () {
+      $("about-dialog").showModal();
+    });
+
+    $("settings-form").addEventListener("change", function () {
+      state.prefs.theme = $("set-theme").value;
+      state.prefs.density = $("set-density").value;
+      state.prefs.poll = Number($("set-poll").value) || 10;
+      state.prefs.effects = $("set-effects").checked;
+      state.prefs.sound = $("set-sound").checked;
+      state.prefs.marquee = $("set-marquee").checked;
+      savePrefs();
+      applyPrefs();
+      startPolling();
+    });
+
+    $("mailbox-state").addEventListener("change", function () {
+      loadMailboxList();
+    });
+    $("mailbox-more").addEventListener("click", function () {
+      if (state.mailboxId) {
+        loadMailboxDetail(state.mailboxId, true);
+      }
+    });
+    $("activity-filters").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      state.activityCursor = null;
+      loadActivity(false);
+    });
+    $("activity-more").addEventListener("click", function () {
+      loadActivity(true);
+    });
+    $("search-form").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      loadSearch();
+    });
+    $("requests-filters").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      state.requestsCursor = null;
+      loadRequests(false);
+    });
+    $("requests-more").addEventListener("click", function () {
+      loadRequests(true);
+    });
+
+    window.addEventListener("hashchange", navigateFromHash);
+    document.addEventListener("keydown", handleKeydown);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && state.authed) {
+        refreshActivePage();
+      }
+    });
+  }
+
+  function wireDevReload() {
+    if (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost") {
+      try {
+        const es = new EventSource("/__reload");
+        es.onerror = function () {
+          es.close();
+        };
+      } catch {
+        // ignore if dev reload disabled
+      }
+    }
+  }
+
+  async function boot() {
+    loadPrefs(null);
+    wireEvents();
+    wireDevReload();
+    try {
+      const data = await apiGet("/api/overview");
+      if (data) {
+        if (data.defaults && !localStorage.getItem(STORAGE_KEY)) {
+          loadPrefs(data.defaults);
+        }
+        showApp();
+        updateStatusBar(data);
+        navigateFromHash();
+      }
+    } catch {
+      showLogin();
+    }
+  }
+
+  boot();
+})();
