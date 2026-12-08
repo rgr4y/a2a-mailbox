@@ -1398,6 +1398,16 @@
       loadRequests(true);
     });
 
+    document.addEventListener("click", function (ev) {
+      const row = ev.target.closest("table.data tbody tr");
+      if (!row || ev.target.closest("a, button, input, select, summary") || String(window.getSelection())) {
+        return;
+      }
+      const link = row.querySelector("a[href]");
+      if (link) {
+        link.click();
+      }
+    });
     window.addEventListener("hashchange", navigateFromHash);
     document.addEventListener("keydown", handleKeydown);
     document.addEventListener("visibilitychange", function () {

@@ -62,6 +62,9 @@
   --warn: #ffce54;
   --bad: #ff5f6b;
   --info: #60a5fa;
+  /* Interactive text gets its own hue so it never blends with green data. */
+  --link: #7dd3fc;
+  --link-hover: #bae6fd;
 
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --display: "VT323", var(--mono);
@@ -178,13 +181,16 @@ body::before {
 }
 
 a {
-  color: var(--ink);
-  text-decoration: none;
-  transition: color var(--t);
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: rgba(125, 211, 252, 0.45);
+  text-underline-offset: 3px;
+  transition: color var(--t), text-decoration-color var(--t);
 }
 
 a:hover {
-  color: var(--accent);
+  color: var(--link-hover);
+  text-decoration-color: currentColor;
 }
 
 a:focus-visible,
@@ -253,13 +259,14 @@ h3 {
   align-items: center;
   gap: 6px;
   padding: 9px 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ink-muted);
   border-radius: var(--radius);
-  background: transparent;
-  color: var(--ink-dim);
+  background: var(--bg-elevated);
+  color: var(--ink);
   font-size: var(--chrome-fs);
   text-decoration: none;
   cursor: pointer;
+  box-shadow: 0 1px 0 var(--line-hover);
 }
 
 /* inverse video: instant, like a terminal selection */
@@ -494,6 +501,7 @@ dialog {
 }
 
 .tab {
+  cursor: pointer;
   padding: 11px 8px;
   background: var(--bg-void);
   color: var(--ink-dim);
@@ -625,9 +633,18 @@ table.data tbody tr {
   transition: background var(--t), box-shadow var(--t);
 }
 
-table.data tbody tr:hover {
+table.data tbody tr:has(a) {
+  cursor: pointer;
+}
+
+table.data tbody tr:has(a):hover {
   background: var(--bg-hover);
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--link);
+}
+
+table.data tbody tr:has(a):hover a {
+  color: var(--link-hover);
+  text-decoration-color: currentColor;
 }
 
 table.data tbody tr.is-selected {
@@ -636,7 +653,7 @@ table.data tbody tr.is-selected {
 }
 
 table.data tbody tr.is-selected a {
-  color: var(--accent);
+  color: var(--link-hover);
 }
 
 /* HTTP status class (data-code = first digit), always shown with the code */
@@ -856,7 +873,7 @@ table.grants td.grant-cell {
 
 .message-payload summary {
   cursor: pointer;
-  color: var(--ink-dim);
+  color: var(--link);
   font-size: var(--fs-sm);
 }
 
@@ -882,8 +899,9 @@ table.grants td.grant-cell {
   display: inline-flex;
   gap: 5px;
   padding: 1px 6px;
-  border: 1px solid var(--line);
-  background: var(--bg-void);
+  border: 0;
+  border-radius: 999px;
+  background: rgba(124, 156, 130, 0.12);
   font-size: var(--label-fs);
   color: var(--ink-dim);
 }
