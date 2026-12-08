@@ -143,3 +143,7 @@ Frontend dev tooling (`package.json`, Node >=26 for linting only; no Node at run
 - `A2A_AUDIT_DAYS` / `A2A_AUDIT_MAX_ROWS` / `A2A_AUDIT_MAX_BYTES` — audit retention caps (defaults `7`, `200000`, `268435456`)
 - `A2A_BUILD` — build identifier shown on the System page (default `dev`)
 - `A2A_CONSOLE_DEV` — set to `1` on localhost to enable `/__reload` SSE
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -72,3 +72,10 @@
 - **Files:** `a2a/console/{queries.py,app.py}`, `a2a/console/public/{app.js,index.html,styles.css}`, `tests/test_console_{queries,http}.py`, `README.md`.
 - **Verified:** each intermediate commit was checked from an isolated `git checkout-index` tree with `eslint`, both layout greps, and the `test_console_queries` + `test_console_http` unit tests. On the final tree: full `tests` discover (Chromium E2E included), `contract/v1`, and `npm run lint`. The Playwright probe against the demo on `:18092` covered the thread view and breadcrumb, tail/older paging, live append, autoscroll follow/pause, the "N new below" count, a missing mailbox, the Music label default-off, link/button computed styles, and hover width stability, with no console errors.
 - **Not verified / follow-up:** no human visual review of the clickable styling yet; Safari/Firefox not checked; autoscroll not tested with hundreds of messages arriving quickly. The demo kit lives outside the repo at `~/workspace/a2a-console-demo`.
+
+## 2026-12-08 — Plugin directory metadata: license, author, icon
+
+- **Outcome:** `operator-console` fast-forwarded into `main` (`7c0ae3c`). For the Claude plugin directory validator, added an MIT `LICENSE` at the repo root (it counts for `plugin/a2a-mailbox/`), `author` (Rob Vella <me@robvella.com>) and `"license": "MIT"` in `plugin/a2a-mailbox/.claude-plugin/plugin.json`, and a 1024×1024 PNG icon at `plugin/a2a-mailbox/.claude-plugin/icon.png` (Phosphor palette envelope + "A2A", made with ImageMagick).
+- **Not changed (Rob's call):** the Verified-organization findings. The `UserPromptSubmit` command hook and the local stdio `mailbox` MCP server (both `python3 bridge.py`) stay, so a directory submission from an unverified org will still be refused.
+- **Verification:** `claude plugin validate plugin/a2a-mailbox` passes locally; plugin.json parses. The directory's safety scan and policy review were not run. The icon was checked by geometry only, not viewed.
+- **Follow-up:** the icon becomes the listing icon only on first save/submit in the developer portal. Optionally declare `network.hosts` in plugin.json (validator hint).

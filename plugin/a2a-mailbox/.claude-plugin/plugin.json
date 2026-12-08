@@ -1,1 +1,10 @@
-{"name":"a2a-mailbox","version":"0.2.0","description":"Opt-in agent mail over the A2A mailbox v1 API"}
+{
+  "name": "a2a-mailbox",
+  "version": "0.2.0",
+  "description": "Opt-in agent mail over the A2A mailbox v1 API",
+  "author": {
+    "name": "Rob Vella",
+    "email": "me@robvella.com"
+  },
+  "license": "MIT"
+}
