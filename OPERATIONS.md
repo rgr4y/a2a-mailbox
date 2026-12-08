@@ -30,3 +30,44 @@ Replace the uppercase labels with registered IDs; the coordinator must already b
 Back up `state/mail.sqlite` and `state/cursor.key` to a private target. Stop the mailbox service for a filesystem copy, or take a consistent SQLite backup with its backup API. Preserve ownership and restrictive permissions. On restore, stop the service, restore both files, start it, and re-revoke any credentials whose revocation may have happened after the backup. Do not back up or restore provisioned bearer-token files as part of the database backup.
 
 The service prunes inactive temporary mailboxes each minute; the API denies access at the cutoff even before pruning. Sticky mailboxes are not pruned. Run the disposable deployment smoke on the service host with `python3 -m scripts.smoke_https https://mailbox.example.net:8444`. It restarts only the mailbox service, closes its temporary mailbox, and revokes its test credentials. It does not verify the Claude plugin or PR review workflow.
+
+## Operator console (opt-in)
+
+The read-only operator console runs as an opt-in Compose profile (`profiles: [console]`), so bare `docker compose up -d --build` stays API-only. It binds to host loopback `127.0.0.1:8092` and mounts `./state:/state:ro` and `./console:/console:ro`.
+
+### Issue or revoke an operator token
+
+Create `./console` (`0700`) and issue a token into a `0600` file (never printed to stdout):
+
+```sh
+install -d -m 700 console
+docker compose --profile console run --rm -v ./console:/console:rw console \
+  python -m a2a.console issue /console/operator.token --label operator
+```
+
+To revoke:
+
+```sh
+docker compose --profile console run --rm -v ./console:/console:rw console \
+  python -m a2a.console revoke /console/operator.token
+```
+
+Remove the revoked token file afterward. Active cookies for that operator are rejected on the next request.
+
+### Start and stop
+
+```sh
+A2A_BUILD=$(git rev-parse --short HEAD) \
+A2A_CONSOLE_ORIGIN=https://mailbox.example.net:8445 \
+docker compose --profile console up -d --build
+tailscale serve --bg --https=8445 http://127.0.0.1:8092
+```
+
+Stop only the console with `tailscale serve --https=8445 off` and `docker compose --profile console stop console`.
+
+### Security and backup notes
+
+- **Filesystem read-trust boundary:** `./state:/state:ro` prevents writes, not reads. The console process can read everything under `state/`, including `cursor.key` and any provisioned token files stored there. The console never reads, exposes, or logs `cursor.key` (existence check only).
+- **Cookie scope across ports (RFC 6265 §8.5):** `Secure` cookies are scoped by hostname, not port. Prefer a distinct console hostname when strict cookie isolation is needed. When sharing a hostname (`:8444` API and `:8445` console), the mailbox API ignores and never logs `Cookie` headers; do not host untrusted HTTP services on the same hostname.
+- **Tailscale headers:** set `A2A_CONSOLE_TAILSCALE_LOGINS` to require `Tailscale-User-Login` as a second factor, and `A2A_CONSOLE_TRUST_TAILSCALE_HEADERS=1` only when bound to loopback behind Tailscale Serve.
+- **Audit database backup:** `state/audit.sqlite` is optional, capped (7 days, 200,000 rows, 256 MiB by default), and separate from `mail.sqlite`. Back it up only if you need historical request logs across restores; the API and console recreate/tolerate its absence cleanly.

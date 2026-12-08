@@ -17,3 +17,54 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
+
+  console:
+    profiles: [console]
+    build:
+      context: .
+      args:
+        A2A_BUILD: "${A2A_BUILD:-dev}"
+    user: "${A2A_UID:-1000}:${A2A_GID:-1000}"
+    ports:
+      - "127.0.0.1:8092:8092"
+    volumes:
+      - type: bind
+        source: ./state
+        target: /state
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./console
+        target: /console
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      A2A_STATE_DIR: /state
+      A2A_CONSOLE_DIR: /console
+      A2A_CONSOLE_DEFAULTS: "${A2A_CONSOLE_DEFAULTS:-}"
+      A2A_CONSOLE_ORIGIN: "${A2A_CONSOLE_ORIGIN:-}"
+      A2A_CONSOLE_TAILSCALE_LOGINS: "${A2A_CONSOLE_TAILSCALE_LOGINS:-}"
+      A2A_CONSOLE_TRUST_TAILSCALE_HEADERS: "${A2A_CONSOLE_TRUST_TAILSCALE_HEADERS:-0}"
+      A2A_CONSOLE_SEARCH_WINDOW: "${A2A_CONSOLE_SEARCH_WINDOW:-5000}"
+      A2A_CONSOLE_QUERY_TIMEOUT_MS: "${A2A_CONSOLE_QUERY_TIMEOUT_MS:-150}"
+      A2A_AUDIT_LEVEL: "${A2A_AUDIT_LEVEL:-full}"
+    command:
+      - gunicorn
+      - --bind
+      - 0.0.0.0:8092
+      - --workers
+      - "1"
+      - --threads
+      - "2"
+      - --timeout
+      - "15"
+      - --no-sendfile
+      - a2a.console.app:app
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped

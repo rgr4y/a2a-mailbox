@@ -108,3 +108,35 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requiremen
 .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python -m unittest discover -s contract/v1 -v
 ```
+
+## Operator Console
+
+An opt-in, read-only web UI (`a2a/console/`) for inspecting live mailboxes, messages, sessions, peer grants, activity, search, request history (`state/audit.sqlite`), and system health without writing to `mail.sqlite`.
+
+- **Default port:** `127.0.0.1:8092` (opt-in Compose service `console` under `profiles: [console]`; bare `docker compose up -d --build` stays API-only).
+- **Authentication:** operator tokens issued via `python -m a2a.console issue FILE` (exchanged for an `HttpOnly; Secure; SameSite=Strict` session cookie), plus optional `A2A_CONSOLE_TAILSCALE_LOGINS` second factor.
+- **Hostile message safety:** message bodies are rendered strictly via `textContent` with visible `⟨U+XXXX⟩` tokens and badges for bidi/zero-width/control characters, zero inline CSS/JS, and strict CSP.
+
+### Usage & Scripts
+
+Frontend dev tooling (`package.json`, Node >=26 for linting only; no Node at runtime):
+
+- `npm run lint` — run ESLint on `a2a/console/public` and `eslint.config.js`
+- `npm run lint:fix` — auto-fix ESLint issues
+- `npm start` / `npm run serve` — run the console locally via Gunicorn on `127.0.0.1:8092`
+- `npm run dev` — run locally with `A2A_CONSOLE_DEV=1` and Gunicorn `--reload` on `127.0.0.1:8092`
+
+### Environment Variables
+
+- `A2A_STATE_DIR` — path to mailbox state directory (default `/state`)
+- `A2A_CONSOLE_DIR` — path to console secrets directory (`operators.json`, `session.key`; default `/console`)
+- `A2A_CONSOLE_ORIGIN` — expected `Origin` for `POST /login` and `POST /logout`
+- `A2A_CONSOLE_TAILSCALE_LOGINS` — optional comma-separated allowlist for `Tailscale-User-Login`
+- `A2A_CONSOLE_TRUST_TAILSCALE_HEADERS` — set to `1` only behind loopback Tailscale Serve to key login rate limits by `Tailscale-User-Login`
+- `A2A_CONSOLE_DEFAULTS` — optional JSON object of default UI preferences (`theme`, `density`, `poll_s`, `effects`, `sound`, `marquee`)
+- `A2A_CONSOLE_SEARCH_WINDOW` — max newest messages scanned by search (default `5000`)
+- `A2A_CONSOLE_QUERY_TIMEOUT_MS` — per-query wall-clock deadline in ms (default `150`)
+- `A2A_AUDIT_LEVEL` — API request audit level: `full` (default, retains validated `send` bodies) or `standard` (metadata only)
+- `A2A_AUDIT_DAYS` / `A2A_AUDIT_MAX_ROWS` / `A2A_AUDIT_MAX_BYTES` — audit retention caps (defaults `7`, `200000`, `268435456`)
+- `A2A_BUILD` — build identifier shown on the System page (default `dev`)
+- `A2A_CONSOLE_DEV` — set to `1` on localhost to enable `/__reload` SSE

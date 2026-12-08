@@ -2,6 +2,8 @@
 !requirements.txt
 !a2a/
 !a2a/*.py
+!a2a/console/
+!a2a/console/**
 !contract/
 !contract/v1/
 !contract/v1/schema.json
