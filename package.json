@@ -1,0 +1,22 @@
+{
+  "name": "a2a-operator-console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dev tooling for the a2a-mailbox operator console front end (lint and run scripts only; no Node at runtime).",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "lint": "eslint --no-error-on-unmatched-pattern a2a/console/public eslint.config.js",
+    "lint:fix": "eslint --fix --no-error-on-unmatched-pattern a2a/console/public eslint.config.js",
+    "start": "gunicorn --bind 127.0.0.1:8092 --workers 1 --threads 4 --timeout 15 a2a.console.app:app",
+    "serve": "npm start",
+    "dev": "A2A_CONSOLE_DEV=1 gunicorn --bind 127.0.0.1:8092 --workers 1 --threads 4 --timeout 15 --reload a2a.console.app:app"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0",
+    "globals": "^16.0.0"
+  }
+}

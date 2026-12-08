@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en" data-theme="crackware">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A2A Mailbox // Operator Console</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+
+<!-- ===== Login ===== -->
+<main id="login-view" class="login" hidden>
+  <form id="login-form" class="panel" action="/login" method="post" autocomplete="off">
+    <pre class="nfo nfo-small" aria-hidden="true">+----------------------------+
+|  A 2 A   M A I L B O X     |
+|  OPERATOR CONSOLE          |
++----------------------------+</pre>
+    <label for="login-token">Operator token</label>
+    <input id="login-token" name="token" type="password" required autocomplete="off" spellcheck="false">
+    <button type="submit" class="btn">[ ENTER ]</button>
+    <p id="login-error" class="error" role="alert" hidden></p>
+    <p id="login-ok" class="ok" hidden>[ ACCESS GRANTED ]</p>
+  </form>
+</main>
+
+<!-- ===== App shell ===== -->
+<div id="app-view" class="app" hidden>
+  <header class="masthead">
+    <pre class="nfo" id="nfo-header" aria-label="A2A Mailbox Operator Console"> ___   ___   ___
+/ _ \ |_  ) / _ \   M A I L B O X
+| (_) | / /  | (_) |  O P E R A T O R   C O N S O L E
+\__,_|/___| \__,_|  -- CRACKED BY OPERATOR --</pre>
+    <div class="masthead-actions">
+      <button type="button" class="btn" id="open-settings">[ SETTINGS ]</button>
+      <button type="button" class="btn" id="open-shortcuts">[ ? ]</button>
+      <button type="button" class="btn" id="open-about">[ ABOUT ]</button>
+      <button type="button" class="btn" id="logout">[ LOGOUT ]</button>
+    </div>
+  </header>
+
+  <div id="status-bar" class="status-bar" role="status" aria-live="polite">
+    <span class="status-item"><span class="status-label">API</span> <span id="status-api">--</span></span>
+    <span class="status-item"><span class="status-label">MAILBOXES</span> <span id="status-mailboxes">--</span></span>
+    <span class="status-item"><span class="status-label">SESSIONS</span> <span id="status-sessions">--</span></span>
+    <span class="status-item"><span class="status-label">MSGS</span> <span id="status-messages">--</span></span>
+    <span class="status-item"><span class="status-label">AUDIT</span> <span id="status-audit">--</span></span>
+    <span class="status-item"><span class="status-label">UPDATED</span> <time id="status-updated">--</time></span>
+  </div>
+
+  <nav id="nav-tabs" class="tabs" aria-label="Pages">
+    <a href="#/overview" class="tab" data-page="overview">Overview</a>
+    <a href="#/mailbox" class="tab" data-page="mailbox">Mailbox</a>
+    <a href="#/sessions" class="tab" data-page="sessions">Sessions</a>
+    <a href="#/activity" class="tab" data-page="activity">Activity</a>
+    <a href="#/search" class="tab" data-page="search">Search</a>
+    <a href="#/requests" class="tab" data-page="requests">Requests</a>
+    <a href="#/system" class="tab" data-page="system">System</a>
+  </nav>
+
+  <main id="pages">
+    <section id="page-overview" class="page" data-page="overview" hidden>
+      <h2>Overview</h2>
+      <div id="overview-alerts" class="alerts"></div>
+      <table class="data">
+        <thead><tr><th>Mailbox</th><th>State</th><th>Participants</th><th>Messages</th><th>Last activity</th></tr></thead>
+        <tbody id="overview-mailboxes"></tbody>
+      </table>
+    </section>
+
+    <section id="page-mailbox" class="page" data-page="mailbox" hidden>
+      <h2>Mailbox</h2>
+      <div class="toolbar">
+        <label for="mailbox-state">State</label>
+        <select id="mailbox-state">
+          <option value="">All</option>
+          <option value="active">Active</option>
+          <option value="closed">Closed</option>
+        </select>
+        <a id="mailbox-export" class="btn" href="#" download>[ EXPORT NDJSON ]</a>
+      </div>
+      <table class="data">
+        <thead><tr><th>Mailbox</th><th>State</th><th>Participants</th><th>Messages</th><th>Last activity</th></tr></thead>
+        <tbody id="mailbox-list"></tbody>
+      </table>
+      <div id="mailbox-detail" class="detail" hidden>
+        <h3 id="mailbox-title"></h3>
+        <dl id="mailbox-header" class="kv"></dl>
+        <div id="mailbox-participants"></div>
+        <div id="mailbox-messages" class="messages"></div>
+        <button type="button" class="btn" id="mailbox-more" hidden>[ LOAD MORE ]</button>
+      </div>
+    </section>
+
+    <section id="page-sessions" class="page" data-page="sessions" hidden>
+      <h2>Sessions</h2>
+      <table class="data">
+        <thead><tr><th>Session</th><th>Status</th><th>Created</th><th>Last seen</th></tr></thead>
+        <tbody id="sessions-list"></tbody>
+      </table>
+      <h3>Grants</h3>
+      <table class="data grants">
+        <thead id="grants-head"></thead>
+        <tbody id="grants-list"></tbody>
+      </table>
+    </section>
+
+    <section id="page-activity" class="page" data-page="activity" hidden>
+      <h2>Activity</h2>
+      <form id="activity-filters" class="toolbar">
+        <label for="activity-kind">Kind</label>
+        <input id="activity-kind" name="kind" type="text" spellcheck="false">
+        <label for="activity-session">Session</label>
+        <input id="activity-session" name="session" type="text" spellcheck="false">
+        <button type="submit" class="btn">[ FILTER ]</button>
+      </form>
+      <table class="data">
+        <thead><tr><th>Time</th><th>Session</th><th>Kind</th><th>Detail</th></tr></thead>
+        <tbody id="activity-list"></tbody>
+      </table>
+      <button type="button" class="btn" id="activity-more" hidden>[ LOAD MORE ]</button>
+    </section>
+
+    <section id="page-search" class="page" data-page="search" hidden>
+      <h2>Search</h2>
+      <form id="search-form" class="toolbar" role="search">
+        <label for="search-q">Query</label>
+        <input id="search-q" name="q" type="search" spellcheck="false">
+        <button type="submit" class="btn">[ SEARCH ]</button>
+      </form>
+      <div id="search-results" class="results"></div>
+    </section>
+
+    <section id="page-requests" class="page" data-page="requests" hidden>
+      <h2>Requests</h2>
+      <div id="requests-spark" class="spark" role="img" aria-label="Requests per minute"></div>
+      <form id="requests-filters" class="toolbar">
+        <label for="requests-status">Status</label>
+        <input id="requests-status" name="status" type="text" spellcheck="false">
+        <label for="requests-route">Route</label>
+        <input id="requests-route" name="route" type="text" spellcheck="false">
+        <button type="submit" class="btn">[ FILTER ]</button>
+      </form>
+      <table class="data">
+        <thead><tr><th>Time</th><th>Method</th><th>Route</th><th>Status</th><th>Session</th><th>ms</th></tr></thead>
+        <tbody id="requests-list"></tbody>
+      </table>
+      <button type="button" class="btn" id="requests-more" hidden>[ LOAD MORE ]</button>
+    </section>
+
+    <section id="page-system" class="page" data-page="system" hidden>
+      <h2>System</h2>
+      <table class="data">
+        <tbody id="system-stats"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer class="greetz">
+    <div class="marquee" aria-hidden="true">
+      <span id="greetz-text" class="marquee-text">GREETZ TO ALL AGENTS ... NO MAILBOX LEFT UNREAD ... CRACKED BY OPERATOR ...</span>
+    </div>
+  </footer>
+
+  <aside id="settings-drawer" class="drawer" aria-labelledby="settings-title" hidden>
+    <h2 id="settings-title">Settings</h2>
+    <form id="settings-form">
+      <label for="set-theme">Theme</label>
+      <select id="set-theme" name="theme">
+        <option value="crackware">Crackware</option>
+        <option value="plain">Plain</option>
+      </select>
+      <label for="set-density">Density</label>
+      <select id="set-density" name="density">
+        <option value="compact">Compact</option>
+        <option value="comfortable">Comfortable</option>
+        <option value="spacious">Spacious</option>
+      </select>
+      <label for="set-poll">Poll interval (s)</label>
+      <input id="set-poll" name="poll" type="number" min="2" max="300" step="1">
+      <label><input id="set-effects" name="effects" type="checkbox"> Effects</label>
+      <label><input id="set-sound" name="sound" type="checkbox"> Sound</label>
+      <label><input id="set-marquee" name="marquee" type="checkbox"> Marquee</label>
+      <button type="button" class="btn" id="close-settings">[ CLOSE ]</button>
+    </form>
+  </aside>
+
+  <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title">
+    <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+    <table class="data">
+      <tbody>
+        <tr><td><kbd>1</kbd>-<kbd>7</kbd></td><td>Switch page</td></tr>
+        <tr><td><kbd>/</kbd></td><td>Focus search</td></tr>
+        <tr><td><kbd>r</kbd></td><td>Refresh now</td></tr>
+        <tr><td><kbd>s</kbd></td><td>Settings</td></tr>
+        <tr><td><kbd>?</kbd></td><td>This dialog</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Close dialog or drawer</td></tr>
+      </tbody>
+    </table>
+    <form method="dialog"><button class="btn">[ CLOSE ]</button></form>
+  </dialog>
+
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <h2 id="about-title">About</h2>
+    <pre class="nfo" id="about-nfo">+--------------------------------------------+
+| A2A MAILBOX // OPERATOR CONSOLE            |
+| Read-only view of mailboxes, sessions,     |
+| activity and requests.                     |
+|                                            |
+| Cracked by: OPERATOR                       |
+| Packed by:  NOBODY                         |
+| Protection: READ-ONLY MOUNT                |
++--------------------------------------------+</pre>
+    <form method="dialog"><button class="btn">[ CLOSE ]</button></form>
+  </dialog>
+</div>
+
+<!-- ===== Templates ===== -->
+
+<template id="tpl-alert-row">
+  <div class="alert-row" role="alert">
+    <span class="alert-level"></span>
+    <span class="alert-text"></span>
+    <a class="alert-link" href="#"></a>
+  </div>
+</template>
+
+<template id="tpl-mailbox-row">
+  <tr class="mailbox-row">
+    <td><a class="mailbox-link" href="#"></a></td>
+    <td class="mailbox-state"></td>
+    <td class="mailbox-participants"></td>
+    <td class="mailbox-count"></td>
+    <td><time class="mailbox-last"></time></td>
+  </tr>
+</template>
+
+<template id="tpl-message-card">
+  <article class="message-card">
+    <header class="message-head">
+      <span class="message-seq"></span>
+      <span class="message-sender"></span>
+      <time class="message-time"></time>
+      <span class="message-badges"></span>
+    </header>
+    <pre class="message-body"></pre>
+    <details class="message-payload">
+      <summary>payload</summary>
+      <pre class="message-payload-body"></pre>
+    </details>
+    <footer class="message-receipts"></footer>
+  </article>
+</template>
+
+<template id="tpl-receipt-pill">
+  <span class="receipt-pill"><span class="receipt-session"></span> <span class="receipt-state"></span></span>
+</template>
+
+<template id="tpl-hostile-badge">
+  <span class="hostile-badge" role="note"><span class="hostile-char"></span> <span class="hostile-label"></span></span>
+</template>
+
+<template id="tpl-session-row">
+  <tr class="session-row">
+    <td class="session-name"></td>
+    <td class="session-status"></td>
+    <td><time class="session-created"></time></td>
+    <td><time class="session-seen"></time></td>
+  </tr>
+</template>
+
+<template id="tpl-grant-cell">
+  <td class="grant-cell"><span class="grant-mark"></span></td>
+</template>
+
+<template id="tpl-activity-row">
+  <tr class="activity-row">
+    <td><time class="activity-time"></time></td>
+    <td class="activity-session"></td>
+    <td class="activity-kind"></td>
+    <td class="activity-detail"></td>
+  </tr>
+</template>
+
+<template id="tpl-search-hit">
+  <article class="search-hit">
+    <header><a class="hit-mailbox" href="#"></a> <time class="hit-time"></time></header>
+    <pre class="hit-snippet"></pre>
+  </article>
+</template>
+
+<template id="tpl-request-row">
+  <tr class="request-row">
+    <td><time class="request-time"></time></td>
+    <td class="request-method"></td>
+    <td class="request-route"></td>
+    <td class="request-status"></td>
+    <td class="request-session"></td>
+    <td class="request-ms"></td>
+  </tr>
+</template>
+
+<template id="tpl-spark-bar">
+  <span class="spark-bar" role="presentation"></span>
+</template>
+
+<template id="tpl-system-stat-row">
+  <tr class="system-row">
+    <th scope="row" class="stat-label"></th>
+    <td class="stat-value"></td>
+  </tr>
+</template>
+
+<template id="tpl-notice">
+  <p class="notice"><span class="notice-title"></span> <span class="notice-text"></span></p>
+</template>
+
+<template id="tpl-audit-missing">
+  <p class="notice notice-audit-missing" role="alert">Audit database not found. Activity and request history are unavailable until the API creates <code>audit.sqlite</code>.</p>
+</template>
+
+</body>
+</html>
