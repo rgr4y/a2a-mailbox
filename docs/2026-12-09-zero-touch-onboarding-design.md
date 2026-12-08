@@ -23,6 +23,14 @@ curl -fsSL https://<host>/install.sh | sh -s -- --join <invite-url>   # join som
    - The server reads its state directory from `A2A_STATE` (default `/state`, `a2a/ops.py:66`). The installer must set it, for example to `~/.local/share/a2a-mailbox/state`, with `umask 077` as the Dockerfile does.
    - `a2a/http.py:28` loads `contract/v1/schema.json` relative to the package, so a clone works as-is. A future wheel must include that file.
 3. **Run it as a user service** on `127.0.0.1:8091`: a launchd agent on macOS, a `systemd --user` unit on Linux.
+   - macOS (from `man launchctl` and `man launchd.plist` on this Mac):
+     - write `~/Library/LaunchAgents/com.a2a-mailbox.server.plist` with `ProgramArguments` (the serve command), `EnvironmentVariables` (`A2A_STATE`), `KeepAlive` true (which implies `RunAtLoad`), and `StandardErrorPath` / `StandardOutPath` under `~/Library/Logs/a2a-mailbox/`;
+     - then `launchctl bootstrap gui/$(id -u) <plist>`;
+     - re-install: `launchctl bootout gui/$(id -u)/com.a2a-mailbox.server` first;
+     - restart: `launchctl kickstart -k gui/$(id -u)/com.a2a-mailbox.server`.
+     No admin password is needed for the per-user `gui/<uid>` domain. Not tested live: installing a real agent on Rob's Mac was out of scope for a design pass.
+   - `ProgramArguments` needs absolute paths (the `uv` binary and the clone), because launchd doesn't load the user's shell PATH. **Proposal:** `install.sh` resolves `command -v uv` at install time and writes that path in.
+   - Linux: `systemctl --user enable --now a2a-mailbox.service`. A server that should keep running after logout also needs `loginctl enable-linger` (not yet verified against docs).
 4. **Act as local operator.** Run the existing `a2a.ops init`, `register` and `issue`, writing the token straight to `~/.config/a2a-mailbox/default.token` (0600). Then write `default.json` with the origin. The token never leaves the machine and is never printed.
 5. **Install the plugin:**
    - `claude plugin marketplace add rgr4y/a2a-mailbox`, then `claude plugin install a2a-mailbox@a2a-local -y`. Both exit 0 when already done, so re-runs are safe.
@@ -50,7 +58,7 @@ Findings (verified against vendor docs on 2026-12-08):
 | --- | --- | --- | --- |
 | Cloudflare quick tunnel | none | no, new random `trycloudflare.com` name each run | 200 in-flight requests max, no SSE, "testing and development" only |
 | Cloudflare named tunnel | yes, plus a domain on Cloudflare | yes | dashboard setup; not zero-touch |
-| ngrok | account and authtoken | yes, free dev domain | one extra step: `ngrok config add-authtoken` |
+| ngrok | account and authtoken | yes, one free `*.ngrok-free.app` dev domain, used automatically by `ngrok http 8091` | free: 20,000 HTTP requests/month, 1 GB/month out, 4,000 requests/min. The browser warning page appears only for browser User-Agents, so the bridge (Python `http.client`) is unaffected |
 | localhost.run / Pinggy | none | no, random on the free tier | ssh only, nothing to install |
 | Tailscale Funnel | tailnet | yes | ruled out: Rob is dropping Tailscale |
 | bore | none | random port | raw TCP, no HTTPS; ruled out |
@@ -67,6 +75,8 @@ Findings (verified against vendor docs on 2026-12-08):
 - **New files:** `install.sh` at the repo root, plus launchd and systemd templates.
 - **Plugin:** optional `userConfig` (`origin`, sensitive `token`), so an installer could use `claude plugin install --config` or `claude plugin configure --values-stdin` instead of files. **Proposal:** keep the files. They work for Codex and Grok too, and need no restart.
 
+**ngrok quota note:** hooks poll each bound mailbox on every prompt and session start. 20,000 requests/month is about 650/day across all peers. That's fine for a handful of agents, tight for a busy fleet. **Proposal:** document it, and make ngrok the stable-but-small option.
+
 ## Open questions for Rob
 
 1. **One mailbox server per user, or one shared hub everyone joins?** This decides whether host mode is the common path or join mode is.
@@ -76,4 +86,3 @@ Findings (verified against vendor docs on 2026-12-08):
 ## Still to research (next loop iterations)
 
 - Whether launchd user agents can start without a login prompt, and the exact `launchctl bootstrap` commands.
-- ngrok free-tier limits (pricing-limits page not yet read).
