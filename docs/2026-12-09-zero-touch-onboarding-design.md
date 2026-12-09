@@ -13,7 +13,9 @@ A user who wants agents to message each other downloads the mailbox, runs one sh
 All the agents that need to talk are on Rob's LAN, and the one mailbox server is on lenny. In practice:
 - **One shared server** (answers open question 1). Host mode runs once, on lenny. Join mode is what every other machine runs.
 - **No tunnels yet.** The tunnel section below is parked.
-- **Still open: transport on the LAN once Tailscale Serve goes away.** The bridge accepts only `https`, or `http://127.0.0.1` with a test flag.
+- **Transport: keep Tailscale Serve's HTTPS for now** (decided 2026-12-09). The origin stays `https://lenny.tail018dd0.ts.net:8444`, so every client machine must be on the tailnet. No bridge change is needed.
+  - Later, when Tailscale goes away: HTTPS with a certificate lenny creates itself, trusted by each machine during the join step.
+- **So the first build is join mode only:** the `invite` / `enroll` server feature, plus a client `install.sh --join <invite-url>`. Host mode on lenny is already in place.
 
 ## The one command
 
