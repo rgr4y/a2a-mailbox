@@ -1,5 +1,6 @@
 from contextlib import closing
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -25,3 +26,14 @@ class OpsTest(unittest.TestCase):
                 self.assertIsNone(identity.authenticate(db, 'Bearer '+old.read_text().strip()))
                 self.assertEqual(identity.authenticate(db, 'Bearer '+new.read_text().strip()),
                                  identity.Identity('tester','session'))
+
+    def test_invite_registers_session_and_returns_redeemable_url(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            url = ops.invite(store, 'tester', 'laptop', 'https://lenny.example:8444/', now_ms=1000)
+            self.assertTrue(url.startswith('https://lenny.example:8444/#'))
+            code = url.split('#', 1)[1]
+            with closing(registry.connect(store.path)) as db:
+                self.assertEqual(identity.redeem_invite(db, code, 1000+60*60*1000-1)[0], 'laptop')
+            with self.assertRaises(sqlite3.IntegrityError):
+                ops.invite(store, 'tester', 'laptop', 'https://x', now_ms=1000)

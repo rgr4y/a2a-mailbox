@@ -1,10 +1,13 @@
-"""Local operator CLI; credentials never travel through arguments or stdout."""
+"""Local operator CLI; credentials never travel through arguments or stdout.
+
+Invite URLs are one-time, expiring pairing codes, not credentials, and are printed."""
 import argparse
 from contextlib import closing
 import os
 from pathlib import Path
 from secrets import token_bytes
 from tempfile import NamedTemporaryFile
+from time import time_ns
 
 from . import delivery, identity, registry
 
@@ -33,6 +36,14 @@ def bootstrap(root):
 def register(store, agent, session):
     with closing(registry.connect(store.path)) as db, db:
         identity.register(db, identity.Identity(agent, session))
+
+
+def invite(store, agent, session, origin, ttl_minutes=60, now_ms=None):
+    now_ms = time_ns()//1_000_000 if now_ms is None else now_ms
+    with closing(registry.connect(store.path)) as db, db:
+        identity.register(db, identity.Identity(agent, session))
+        code = identity.create_invite(db, session, now_ms+ttl_minutes*60*1000)
+    return f"{origin.rstrip('/')}/#{code}"
 
 
 def allow(store, owner, peer):
@@ -75,6 +86,10 @@ def main():
         command = commands.add_parser(action)
         for field in fields:
             command.add_argument(field,type=Path if field=='file' else str)
+    command = commands.add_parser('invite')
+    for field in ('agent','session','origin'):
+        command.add_argument(field)
+    command.add_argument('--ttl-minutes',type=int,default=60)
     cfg = parser.parse_args()
     root = root_path()
     os.umask(0o077)
@@ -84,6 +99,8 @@ def main():
     store = load(root)
     if cfg.action == 'register':
         register(store,cfg.agent,cfg.session)
+    elif cfg.action == 'invite':
+        print(invite(store,cfg.agent,cfg.session,cfg.origin,cfg.ttl_minutes))
     elif cfg.action == 'allow':
         allow(store,cfg.owner,cfg.peer)
     elif cfg.action == 'issue':
