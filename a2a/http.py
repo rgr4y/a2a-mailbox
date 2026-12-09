@@ -18,6 +18,7 @@ from . import delivery, identity, registry
 MAX_BODY = 32768
 ID = r'([A-Za-z0-9_-]{1,128})'
 ROUTES = [(method, re.compile(path), action, schema) for method,path,action,schema in (
+    ('GET',r'/v1/session','session',None),
     ('GET',r'/v1/mailboxes','list',None),
     ('POST',r'/v1/mailboxes','open','Open'),
     ('GET',rf'/v1/mailboxes/{ID}/messages','read',None),
@@ -200,7 +201,10 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None):
                                 pass
                         elif schema is not None:
                             existed = replay_exists(db,actor,action,target,message,args['key'])
-                        status, result = store.run(db,actor,action,now,mailbox=target,message=message,**args)
+                        if action == 'session':
+                            status, result = 200, {'session':caller.session,'agent':caller.agent}
+                        else:
+                            status, result = store.run(db,actor,action,now,mailbox=target,message=message,**args)
                         if action == 'open':
                             target = result['id']
         except delivery.Error as e:

@@ -67,6 +67,11 @@ class HttpTest(unittest.TestCase):
             self.assertEqual(out.getheader('Content-Type'),'application/json')
             return out.status, json.loads(out.read())
 
+    def test_session_reports_caller_identity(self):
+        self.assertEqual(self.request('GET','/session','b'),(200,{'session':'b','agent':'b'}))
+        self.assertEqual(self.request('GET','/session',None),(401,{'code':'unauthenticated'}))
+        self.assertEqual(self.audit[-2],{'actor':'b','action':'session','target':None,'outcome':'200'})
+
     def test_enroll_exchanges_code_for_token_once(self):
         code = self.invite()
         status, out = self.enroll({'code':code})

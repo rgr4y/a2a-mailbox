@@ -5,6 +5,7 @@
 | Method and path | Request | Success |
 |---|---|---|
 | `POST /v1/mailboxes` | `Open` | `200 Mailbox` for sticky; `201 Mailbox` for temporary |
+| `GET /v1/session` | none | `200 {"session": "<id>", "agent": "<label>"}`, the caller's own identity |
 | `GET /v1/mailboxes` | `PageQuery` | `200 MailboxPage` |
 | `GET /v1/mailboxes/{id}/messages` | `PageQuery` | `200 MessagePage` |
 | `POST /v1/mailboxes/{id}/messages` | `Send` | `201 Message` |

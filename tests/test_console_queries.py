@@ -202,6 +202,7 @@ class DerivedFiguresTest(ConsoleFixture):
         self.assertEqual(b['last_activity_at'], NOW - 9 * MIN)  # newest of sends and receipts
         self.assertEqual(c['last_activity_at'], NOW - 9 * MIN)
         self.assertIsNone(items['d']['last_activity_at'])
+        self.assertEqual(c['last_seen_at'], c['last_activity_at'])  # without audit, mail activity only
         self.assertEqual(b['sticky_mailbox'], self.sticky)
         self.assertEqual(sorted(a['grants_out']), ['b', 'c', 'd'])
         self.assertEqual(b['grants_in'], ['a'])
@@ -377,6 +378,7 @@ class AuditTest(ConsoleFixture):
         self.assertEqual(sum(b['total'] for b in requests['buckets']), len(rows))
         self.assertEqual(len(requests['buckets']), 60)  # dense: one bar per minute, empty minutes included
         self.assertEqual(sessions['b']['requests'], {'requests': 2, 'last_seen': NOW - 5 * MIN})
+        self.assertEqual(sessions['a']['last_seen_at'], NOW - 30 * SECOND)  # a request counts as being seen
         self.assertEqual(next(c for c in sessions['b']['credentials'] if c['revoked'])['usage'], {'requests': 2, 'last_seen': NOW - 5 * MIN})
         self.assertEqual(system['audit']['rows'], len(rows))
 

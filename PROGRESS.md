@@ -141,3 +141,14 @@
 - **Outcome:** `./invite.sh LABEL COMPUTER` replaces the long `docker compose exec … a2a.ops invite` command. It prints usage (exit 2) when arguments are missing, and reads the origin from `A2A_PUBLIC_ORIGIN` in the environment or in `.env` next to the script. `.env` is now git-ignored. OPERATIONS.md updated.
 - **Verified:** `sh -n`, shellcheck, and a stub `docker` covering no args, no origin, origin from the environment, and origin from `.env`. Not run on lenny.
 - **Follow-up:** on lenny, `git pull` in `~/stacks/a2a-mailbox`, then add `A2A_PUBLIC_ORIGIN=https://lenny.tail018dd0.ts.net:8444` to `.env`.
+
+## 2026-12-09 — doctor reports identity; console Sessions fixes
+
+- **Outcome:**
+  - New authenticated `GET /v1/session` returns `{"session","agent"}` for the caller.
+  - The bridge `doctor` now also returns `session`, `label`, `profile` and `origin`, so you can find the session in the console. Against a server without the endpoint it reports `null` for session and label.
+  - Plugin is now 0.3.1.
+  - Console Sessions tab: the "Created" column was really showing the sticky mailbox ID, so it is renamed "Sticky mailbox" (sessions have no creation time). "Last seen" was empty for any session that only made requests, because it counted only sends and receipts. It now takes the newest of those and the session's last audited request.
+- **Verified:** full suite via uv (108 OK, 1 skipped), contract OK, `node --check` on app.js. eslint isn't installed locally (no node_modules), so lint was not run.
+- **Note:** `test_console_queries.ContentionTest` fails under plain pyenv `python3` with "disk I/O error" even without these changes. It passes under the uv interpreter. Pre-existing and environment-specific.
+- **Deploy:** on lenny, `git pull`, then `docker compose up -d --build` in both `stacks/a2a-mailbox` and `stacks/a2a-console`. Clients run `claude plugin update a2a-mailbox@a2a-local`.

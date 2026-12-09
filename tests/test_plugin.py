@@ -269,7 +269,8 @@ class PluginTest(unittest.TestCase):
             self.assertEqual(call('not-a-uuid','doctor')['code'],'session_not_opted_in')
             self.assertEqual(hook(first),'')
             self.assertEqual(audit,[])
-            self.assertTrue(call(first,'doctor')['ok'])
+            self.assertEqual(call(first,'doctor'),{'ok':True,'configured':True,'authenticated':True,'reachable':True,
+                                                   'session':'test','label':'tester','profile':'default','origin':origin})
             box = call(first,'open_sticky',key='open')['id']
             self.assertEqual(call(first,'bound')['mailboxes'],[box])
             self.assertEqual(call(second,'bound')['mailboxes'],[])

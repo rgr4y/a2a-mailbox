@@ -117,11 +117,12 @@ class Client:
             raise Problem('invalid_configuration') from None
         self.auth = 'Bearer '+credential
         self.host = url.hostname
+        self.origin = f'{url.scheme}://{url.netloc}'
         self.transport = HTTPSConnection if url.scheme == 'https' else HTTPConnection
 
-    def call(self, method, suffix='', *, after=None, key=None, body=None, timeout=3):
+    def call(self, method, suffix='', *, after=None, key=None, body=None, timeout=3, base='/v1/mailboxes'):
         headers = {'Authorization':self.auth,'Accept':'application/json'}
-        path = '/v1/mailboxes'+suffix
+        path = base+suffix
         if after is not None:
             path += '?'+urlencode({'after':after})
         if key is not None:
@@ -302,7 +303,14 @@ def invoke(name, args, agent_session_id=None):
     client = Client(session.profile)
     if name == 'doctor':
         client.call('GET',timeout=2)
-        return {'ok':True,'configured':True,'authenticated':True,'reachable':True}
+        try:
+            me = client.call('GET',timeout=2,base='/v1/session')
+        except Problem as problem:
+            if problem.result['code'] != 'not_found':
+                raise
+            me = {}  # server predates /v1/session
+        return {'ok':True,'configured':True,'authenticated':True,'reachable':True,'session':me.get('session'),
+                'label':me.get('agent'),'profile':session.profile,'origin':client.origin}
     if name == 'list_mailboxes':
         return client.call('GET',after=args.get('after'))
     if name == 'open_sticky':
@@ -344,7 +352,7 @@ def rpc(req):
     if method == 'initialize':
         version = req.get('params',{}).get('protocolVersion')
         response['result'] = {'protocolVersion':version if version in ('2024-11-05','2025-03-26','2025-06-18','2025-11-25') else '2025-11-25',
-                              'capabilities':{'tools':{}},'serverInfo':{'name':'a2a-mailbox','version':'0.3.0'}}
+                              'capabilities':{'tools':{}},'serverInfo':{'name':'a2a-mailbox','version':'0.3.1'}}
     elif method == 'ping':
         response['result'] = {}
     elif method == 'tools/list':

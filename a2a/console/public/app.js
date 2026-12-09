@@ -879,7 +879,7 @@
         "creds:" + s.active_credentials + " boxes:" + s.live_mailboxes + " sent:" + s.messages_sent;
       frag.querySelector(".session-created").textContent =
         s.sticky_mailbox ? shortId(s.sticky_mailbox) : "--";
-      setTimeEl(frag.querySelector(".session-seen"), s.last_activity_at);
+      setTimeEl(frag.querySelector(".session-seen"), s.last_seen_at);
       tbody.appendChild(frag);
     });
 

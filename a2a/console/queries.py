@@ -314,6 +314,8 @@ def list_sessions(db, now, settings, audit=None, *, after=None, limit=PAGE):
         s['last_activity_at'] = max(newest) if newest else None
         s['grants_out'], s['grants_in'] = grants_out.get(s['id'], []), grants_in.get(s['id'], [])
         s['requests'] = by_session.get(s['id']) if audit is not None else None
+        seen = [t for t in (s['last_activity_at'], (s['requests'] or {}).get('last_seen')) if t is not None]
+        s['last_seen_at'] = max(seen) if seen else None
     return {'items': sessions, 'next_cursor': encode_cursor(id=sessions[-1]['id']) if more else None,
             'audit_available': audit is not None, 'window': settings.activity_window}
 
