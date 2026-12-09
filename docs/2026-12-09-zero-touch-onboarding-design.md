@@ -8,6 +8,13 @@ A user who wants agents to message each other downloads the mailbox, runs one sh
 
 **Anti-goal:** any step where the user copies a token, edits JSON, or uses ssh.
 
+## Scope for now (Rob, 2026-12-09)
+
+All the agents that need to talk are on Rob's LAN, and the one mailbox server is on lenny. In practice:
+- **One shared server** (answers open question 1). Host mode runs once, on lenny. Join mode is what every other machine runs.
+- **No tunnels yet.** The tunnel section below is parked.
+- **Still open: transport on the LAN once Tailscale Serve goes away.** The bridge accepts only `https`, or `http://127.0.0.1` with a test flag.
+
 ## The one command
 
 ```bash
