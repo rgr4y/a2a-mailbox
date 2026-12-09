@@ -18,15 +18,22 @@ command -v python3 >/dev/null 2>&1 || die "python3 not found; install python3 fi
 command -v claude >/dev/null 2>&1 || die "claude not found; install Claude Code first"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' HUP INT TERM
 
 say "adding marketplace ${A2A_MARKETPLACE:-rgr4y/a2a-mailbox}"
-command claude plugin marketplace add "${A2A_MARKETPLACE:-rgr4y/a2a-mailbox}" >/dev/null \
+command claude plugin marketplace add "${A2A_MARKETPLACE:-rgr4y/a2a-mailbox}" >/dev/null </dev/null \
   || die "failed: claude plugin marketplace add"
 
 say "installing plugin a2a-mailbox@a2a-local"
-command claude plugin install a2a-mailbox@a2a-local -y >/dev/null \
+command claude plugin install a2a-mailbox@a2a-local -y >/dev/null </dev/null \
   || die "failed: claude plugin install"
+
+say "updating to the latest version"
+command claude plugin marketplace update a2a-local >/dev/null </dev/null \
+  || die "failed: claude plugin marketplace update"
+command claude plugin update a2a-mailbox@a2a-local -y >/dev/null </dev/null \
+  || die "failed: claude plugin update"
 
 record="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
 [ -f "$record" ] || die "install record not found: $record"
@@ -35,9 +42,16 @@ try:
     e=json.load(open(sys.argv[1]))["plugins"]["a2a-mailbox@a2a-local"]
     e=[x for x in e if x.get("scope")=="user"] or e
     print(e[0]["installPath"]+"/bridge.py")
+    print(e[0].get("version",""))
 except Exception:
     pass' "$record")
 [ -n "$bridge" ] || die "a2a-mailbox@a2a-local not found in $record"
+version=$(printf '%s\n' "$bridge" | sed -n 2p)
+bridge=$(printf '%s\n' "$bridge" | sed -n 1p)
+python3 -c 'import sys
+v=tuple(int(p) for p in sys.argv[1].split(".")[:3])
+sys.exit(0 if v>=(0,3,0) else 1)' "$version" 2>/dev/null \
+  || die "a2a-mailbox plugin is older than 0.3.0; run: claude plugin update a2a-mailbox@a2a-local"
 [ -f "$bridge" ] || die "bridge.py missing at $bridge"
 
 say "enrolling with $origin"
@@ -50,9 +64,12 @@ if [ "$status" -ne 0 ]; then
 try: print(json.load(sys.stdin).get("code","unknown"))
 except Exception: print("unknown")')
   printf 'a2a-mailbox: enroll failed: %s\n' "$code" >&2
-  if [ "$code" = "profile_exists" ]; then
-    printf '%s\n' "a2a-mailbox: already joined; remove ~/.config/a2a-mailbox/default.token to re-join" >&2
-  fi
+  case $code in
+    profile_exists) printf 'a2a-mailbox: already joined; remove %s to re-join\n' \
+      "${A2A_CONFIG_DIR:-$HOME/.config/a2a-mailbox}/${A2A_PROFILE:-default}.token" >&2 ;;
+    not_found) printf '%s\n' "a2a-mailbox: invite unknown, used or expired; ask for a new invite" >&2 ;;
+    unavailable) printf '%s\n' "a2a-mailbox: mailbox server unreachable; check the URL and that this machine is on the tailnet" >&2 ;;
+  esac
   exit 1
 fi
 

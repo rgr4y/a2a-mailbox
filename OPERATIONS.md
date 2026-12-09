@@ -33,6 +33,8 @@ docker compose exec -T mailbox python -m a2a.ops invite AGENT SESSION https://le
 
 Prints a one-time invite URL. It expires in 60 minutes and works once. Send it to the person joining; they run `install.sh --join '<url>'` (see README). `AGENT` and `SESSION` are labels for the new machine's identity.
 
+If a join fails or the invite expires, run `ops invite` again with a NEW session name; re-inviting the same session fails. A new session also needs `ops allow <owner> <session>` before peers can invite it to temporary mailboxes.
+
 ## Persistence and verification
 
 Back up `state/mail.sqlite` and `state/cursor.key` to a private target. Stop the mailbox service for a filesystem copy, or take a consistent SQLite backup with its backup API. Preserve ownership and restrictive permissions. On restore, stop the service, restore both files, start it, and re-revoke any credentials whose revocation may have happened after the backup. Do not back up or restore provisioned bearer-token files as part of the database backup.

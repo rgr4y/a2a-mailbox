@@ -114,3 +114,24 @@
   - Plugin zip still has `__MACOSX` entries and is untracked.
   - `userConfig` and a remote MCP endpoint for chat are still open.
   - `CLAUDE_CODE_MESSAGING_TOKEN` values from two sessions were printed into the transcript. They are session-scoped, but this is worth noting.
+
+## 2026-12-09 — Join mode: invite codes, /v1/enroll, install.sh --join
+
+- **Outcome:** a machine on the tailnet can join the lenny mailbox with one command. On lenny, `python -m a2a.ops invite AGENT SESSION ORIGIN` registers a session and prints a one-time URL `<origin>/#<code>` (60-minute default). On the new machine, `curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '<url>'` installs or updates the Claude plugin (requires 0.3.0+), enrolls, writes `default.json` + `default.token` (0600) and runs doctor. Transport stays Tailscale Serve HTTPS.
+- **Pieces:**
+  - `identity.create_invite` / `redeem_invite`: sha256 digests only; atomic single-use redeem in one `BEGIN IMMEDIATE` transaction.
+  - Unauthenticated `POST /v1/enroll {code}` returns `{token}` once. Unknown, used and expired codes all give the same 404. The code and token never reach audit or logs.
+  - `bridge.py enroll` reads the URL from stdin and claims the token file with `O_EXCL` before any network call, so a re-run never burns a code.
+  - `install.sh` resolves the bridge from `installed_plugins.json`.
+  - Plugin version 0.3.0.
+- **Process:** design `docs/2026-12-09-zero-touch-onboarding-design.md`, plan `docs/superpowers/plans/2026-12-09-join-mode.md`, built task by task with subagents, per-task reviews plus a whole-branch review.
+- **Rulings that changed the plan:**
+  - The token file is claimed before redeeming (the plan said to write JSON first).
+  - The bridge path comes from the install record, not `find | sort`.
+  - `install.sh` runs `plugin update` and gates on version 0.3.0 or newer.
+- **Verified:** full `tests` discover (107 OK, 1 skipped); `contract/v1` OK; `sh -n` and shellcheck on install.sh. The final reviewer ran the real `install.sh` through `sh -s` against the real `claude` 2.1.337 and a loopback server. The real CLI's `marketplace update` and `plugin update` exit 0 when already current.
+- **Not verified:** live join against lenny (needs push, a container rebuild, then `ops invite`); Linux `dash` under `curl | sh`.
+- **Follow-up:**
+  - `ops revoke-session SESSION`: today a joined machine's token can only be revoked with SQL. Needed before inviting anyone outside the trusted LAN.
+  - Allow re-inviting a session that has no live credential (today an expired invite forces a new session name).
+  - Validate ORIGIN in `ops invite`.
