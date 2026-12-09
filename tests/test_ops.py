@@ -1,6 +1,10 @@
 from contextlib import closing
 from pathlib import Path
+import io
+import os
 import sqlite3
+from contextlib import redirect_stdout
+from unittest import mock
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -37,3 +41,19 @@ class OpsTest(unittest.TestCase):
                 self.assertEqual(identity.redeem_invite(db, code, 1000+60*60*1000-1)[0], 'laptop')
             with self.assertRaises(sqlite3.IntegrityError):
                 ops.invite(store, 'tester', 'laptop', 'https://x', now_ms=1000)
+
+    def test_invite_admin_flag_and_join_line(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ops.bootstrap(root)
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {'A2A_STATE': directory}), \
+                 mock.patch('sys.argv', ['ops', 'invite', 'rob', 'master', 'https://x.example/', '--admin']), redirect_stdout(out):
+                ops.main()
+            url, join = out.getvalue().splitlines()
+            self.assertTrue(url.startswith('https://x.example/#'))
+            self.assertEqual(join, '/a2a-mailbox:join ' + url)
+            ops.invite(store, 'rob', 'plain', 'https://x.example', now_ms=1000)
+            with closing(registry.connect(store.path)) as db:
+                self.assertTrue(identity.is_admin(db, 'master'))
+                self.assertFalse(identity.is_admin(db, 'plain'))

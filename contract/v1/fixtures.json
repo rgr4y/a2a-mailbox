@@ -145,6 +145,40 @@
     [
       "IdempotencyKey",
       "request_1"
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "laptop2"
+      }
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "boss",
+        "label": "rob",
+        "admin": true
+      }
+    ],
+    [
+      "Invite",
+      {
+        "session": "laptop2",
+        "url": "https://mailbox.example:8444/#example-not-a-code",
+        "join": "/a2a-mailbox:join https://mailbox.example:8444/#example-not-a-code",
+        "expires_at": 1765300000000
+      }
+    ],
+    [
+      "PeerList",
+      {
+        "items": [
+          {
+            "session": "laptop2",
+            "agent": "rob"
+          }
+        ]
+      }
     ]
   ],
   "errors": [
@@ -181,6 +215,12 @@
     [
       "Error",
       {
+        "code": "forbidden"
+      }
+    ],
+    [
+      "Error",
+      {
         "code": "not_found"
       }
     ],
@@ -188,6 +228,12 @@
       "Error",
       {
         "code": "idempotency_conflict"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "conflict"
       }
     ],
     [
@@ -276,6 +322,40 @@
       "Error",
       {
         "code": "unknown"
+      }
+    ],
+    [
+      "InviteRequest",
+      {}
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "a b"
+      }
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "x",
+        "admin": "yes"
+      }
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "x",
+        "extra": 1
+      }
+    ],
+    [
+      "PeerList",
+      {
+        "items": [
+          {
+            "session": "x"
+          }
+        ]
       }
     ]
   ]

@@ -39,10 +39,10 @@ def register(store, agent, session):
         identity.register(db, identity.Identity(agent, session))
 
 
-def invite(store, agent, session, origin, ttl_minutes=60, now_ms=None):
+def invite(store, agent, session, origin, ttl_minutes=identity.INVITE_TTL_MINUTES, now_ms=None, admin=False):
     now_ms = time_ns()//1_000_000 if now_ms is None else now_ms
     with closing(registry.connect(store.path)) as db, db:
-        identity.register(db, identity.Identity(agent, session))
+        identity.register(db, identity.Identity(agent, session), admin=admin)
         code = identity.create_invite(db, session, now_ms+ttl_minutes*60*1000)
     return f"{origin.rstrip('/')}/#{code}"
 
@@ -90,7 +90,8 @@ def main():
     command = commands.add_parser('invite')
     for field in ('agent','session','origin'):
         command.add_argument(field)
-    command.add_argument('--ttl-minutes',type=int,default=60)
+    command.add_argument('--ttl-minutes',type=int,default=identity.INVITE_TTL_MINUTES)
+    command.add_argument('--admin',action='store_true')
     cfg = parser.parse_args()
     root = root_path()
     os.umask(0o077)
@@ -101,7 +102,9 @@ def main():
     if cfg.action == 'register':
         register(store,cfg.agent,cfg.session)
     elif cfg.action == 'invite':
-        print(invite(store,cfg.agent,cfg.session,cfg.origin,cfg.ttl_minutes))
+        url = invite(store,cfg.agent,cfg.session,cfg.origin,cfg.ttl_minutes,admin=cfg.admin)
+        print(url)
+        print(identity.join_command(url))
     elif cfg.action == 'allow':
         allow(store,cfg.owner,cfg.peer)
     elif cfg.action == 'issue':

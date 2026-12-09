@@ -270,6 +270,79 @@
       ],
       "additionalProperties": false
     },
+    "InviteRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "label": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "admin": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Invite": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "join": {
+          "type": "string",
+          "pattern": "^/a2a-mailbox:join "
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "session",
+        "url",
+        "join",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    },
+    "PeerList": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session": {
+                "$ref": "#/$defs/OpaqueId"
+              },
+              "agent": {
+                "$ref": "#/$defs/OpaqueId"
+              }
+            },
+            "required": [
+              "session",
+              "agent"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
     "Receipt": {
       "type": "object",
       "properties": {
@@ -308,8 +381,10 @@
             "unauthenticated",
             "unapproved_peer",
             "owner_required",
+            "forbidden",
             "not_found",
             "idempotency_conflict",
+            "conflict",
             "sticky_not_closable",
             "payload_too_large",
             "unsupported_media_type",

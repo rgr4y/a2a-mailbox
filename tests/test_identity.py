@@ -1,6 +1,6 @@
 import sqlite3
 import unittest
-from a2a.identity import Identity, install_identity, register, issue, authenticate, revoke, allow_peer, approved_peer, create_invite, redeem_invite
+from a2a.identity import Identity, install_identity, register, issue, authenticate, revoke, allow_peer, approved_peer, create_invite, redeem_invite, is_admin, list_peers
 
 class IdentityTest(unittest.TestCase):
     def setUp(self):
@@ -51,3 +51,30 @@ class IdentityTest(unittest.TestCase):
         self.assertFalse(approved_peer(self.db, 'session_b', 'session_c'))
         with self.assertRaises(sqlite3.IntegrityError):
             allow_peer(self.db, 'session_a', 'unregistered')
+
+    def test_identity_admin_and_peers(self):
+        register(self.db, Identity('agent_b', 'boss'), admin=True)
+        self.assertTrue(is_admin(self.db, 'boss'))
+        self.assertFalse(is_admin(self.db, 'session_a'))
+        self.assertFalse(is_admin(self.db, 'unregistered'))
+        self.assertEqual(list_peers(self.db, 'session_a'), [])
+        issue(self.db, 'session_a'); issue(self.db, 'session_a')
+        revoke(self.db, issue(self.db, 'session_b'))
+        issue(self.db, 'session_c'); issue(self.db, 'boss')
+        create_invite(self.db, 'session_b', 2000)
+        self.assertEqual(list_peers(self.db, 'session_c'), [('boss','agent_b'),('session_a','agent_a')])
+        self.assertEqual(list_peers(self.db, 'session_a'), [('boss','agent_b'),('session_c','agent_b')])
+
+    def test_install_adds_admin_column_to_existing_database(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('PRAGMA foreign_keys=ON')
+        db.execute('CREATE TABLE logical_sessions (id TEXT PRIMARY KEY NOT NULL, agent TEXT NOT NULL)')
+        db.execute("INSERT INTO logical_sessions VALUES ('old','agent')")
+        db.commit()
+        install_identity(db)
+        install_identity(db)
+        self.assertEqual(db.execute('SELECT id, agent, admin FROM logical_sessions').fetchall(), [('old','agent',0)])
+        self.assertFalse(is_admin(db, 'old'))
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO logical_sessions (id, agent, admin) VALUES ('x','y',NULL)")

@@ -11,6 +11,8 @@ services:
         target: /state
         bind:
           create_host_path: false
+    environment:
+      A2A_PUBLIC_ORIGIN: "${A2A_PUBLIC_ORIGIN:-}"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=8m

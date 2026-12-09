@@ -8,6 +8,7 @@ from sqlite3 import Connection
 IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,128}', re.ASCII)
 AUTHORIZATION = re.compile(r'(?i:Bearer) ([A-Za-z0-9_-]{43})', re.ASCII)
 CODE = re.compile(r'[A-Za-z0-9_-]{43}', re.ASCII)
+INVITE_TTL_MINUTES = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,15 +43,40 @@ def install_identity(db: Connection) -> None:
             expires_at INTEGER NOT NULL,
             used_at INTEGER
         );
+        CREATE TABLE IF NOT EXISTS invite_keys (
+            caller TEXT NOT NULL REFERENCES logical_sessions(id),
+            key TEXT NOT NULL,
+            PRIMARY KEY (caller, key)
+        );
         COMMIT;
     ''')
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        if 'admin' not in {row[1] for row in db.execute('PRAGMA table_info(logical_sessions)')}:
+            db.execute('ALTER TABLE logical_sessions ADD COLUMN admin INTEGER NOT NULL DEFAULT 0')
 
 
-def register(db: Connection, identity: Identity) -> None:
+def register(db: Connection, identity: Identity, admin: bool = False) -> None:
     if not all(IDENTIFIER.fullmatch(x) for x in (identity.agent, identity.session)):
         raise ValueError('Invalid registration identifier')
-    db.execute('INSERT INTO logical_sessions (id, agent) VALUES (?, ?)',
-               (identity.session, identity.agent))
+    db.execute('INSERT INTO logical_sessions (id, agent, admin) VALUES (?, ?, ?)',
+               (identity.session, identity.agent, int(bool(admin))))
+
+
+def is_admin(db: Connection, session: str) -> bool:
+    return db.execute('SELECT 1 FROM logical_sessions WHERE id=? AND admin=1', (session,)).fetchone() is not None
+
+
+def list_peers(db: Connection, session: str) -> list[tuple[str, str]]:
+    return db.execute('''
+        SELECT s.id, s.agent FROM logical_sessions s
+        WHERE s.id <> ? AND EXISTS (SELECT 1 FROM credentials c WHERE c.session_id = s.id AND c.revoked = 0)
+        ORDER BY s.id
+    ''', (session,)).fetchall()
+
+
+def join_command(url: str) -> str:
+    return '/a2a-mailbox:join ' + url
 
 
 def digest(token: str) -> bytes:
