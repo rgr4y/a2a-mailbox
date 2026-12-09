@@ -154,12 +154,12 @@ class Client:
             raise Problem('unavailable',key) from None
 
 
-def state(session, *, readonly=False):
+def state(session, *, readonly=False, timeout=2):
     path = session.state
     if readonly:
         return sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=0.1)
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-    db = sqlite3.connect(path,timeout=2)
+    db = sqlite3.connect(path,timeout=timeout)
     db.executescript('''CREATE TABLE IF NOT EXISTS bindings(mailbox TEXT PRIMARY KEY, cursor TEXT);
         CREATE TABLE IF NOT EXISTS pending(batch TEXT PRIMARY KEY, mailbox TEXT NOT NULL,
                                           base TEXT, next TEXT NOT NULL);
@@ -249,8 +249,12 @@ def discover(client, session, deadline):
     """Bind live temporary mailboxes naming this session's server identity as a participant.
 
     The identity comes from GET /v1/session once and is cached in the state file, which is only
-    created once there is something to keep. Sticky mailboxes are never bound here.
+    created once there is something to keep. The server lists a temporary mailbox only to its owner
+    and participants, so one listed without the cached identity means the profile was re-joined:
+    the cache is dropped and the next hook looks the identity up again. Sticky mailboxes are never
+    bound here. SQLite lock waits stay within the deadline.
     """
+    wait = lambda: max(0.05,deadline-monotonic())
     me = None
     if session.state.is_file():
         try:
@@ -266,15 +270,21 @@ def discover(client, session, deadline):
         me = client.call('GET',timeout=min(0.65,remaining),base='/v1/session').get('session')
         if not isinstance(me,str) or ID.fullmatch(me) is None:
             return
-        with closing(state(session)) as db, db:
+        with closing(state(session,timeout=wait())) as db, db:
             db.execute("INSERT INTO meta VALUES ('session',?) ON CONFLICT DO UPDATE SET value=excluded.value",(me,))
     after, known = None, {box for box,_ in bindings(session)}
     while (remaining := deadline-monotonic()) > 0:
         page = client.call('GET',after=after,timeout=min(0.65,remaining))
-        found = [box['id'] for box in page.get('items') or () if box.get('type') == 'temporary'
-                 and me in (box.get('participants') or ()) and isinstance(box.get('id'),str) and ID.fullmatch(box['id']) and box['id'] not in known]
+        temporary = [box for box in page.get('items') or () if box.get('type') == 'temporary']
+        if any(box.get('owner') != me and not (isinstance(box.get('participants'),list) and me in box['participants'])
+               for box in temporary):
+            with closing(state(session,timeout=wait())) as db, db:
+                db.execute("DELETE FROM meta WHERE key='session'")
+            return
+        found = [box['id'] for box in temporary if isinstance(box.get('participants'),list) and me in box['participants']
+                 and isinstance(box.get('id'),str) and ID.fullmatch(box['id']) and box['id'] not in known]
         if found:
-            with closing(state(session)) as db, db:
+            with closing(state(session,timeout=wait())) as db, db:
                 db.executemany('INSERT INTO bindings(mailbox) VALUES (?) ON CONFLICT DO NOTHING',((box,) for box in found))
         if not page.get('items') or not page.get('next_cursor') or page['next_cursor'] == after:
             return

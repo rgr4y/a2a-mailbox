@@ -3,6 +3,7 @@ from pathlib import Path
 import importlib.util
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -483,7 +484,8 @@ class PluginTest(unittest.TestCase):
                 if environ['REQUEST_METHOD'] != 'GET' or environ['PATH_INFO'] != '/v1/mailboxes' or environ.get('QUERY_STRING'):
                     return app(environ,start_response)
                 page = json.loads(b''.join(app(environ,lambda *a, **k: None)))
-                page['items'] += [{'id':'stranger','type':'temporary','participants':['x','y']},
+                page['items'] += [{'id':'stranger','type':'temporary','owner':'test','participants':['x','y']},
+                                  {'id':'stringy','type':'temporary','owner':'test','participants':'xtesty'},
                                   {'id':'oddsticky','type':'sticky','participants':['test']}]
                 start_response('200 OK',[('Content-Type','application/json')])
                 return [json.dumps(page).encode()]
@@ -601,3 +603,17 @@ class PluginTest(unittest.TestCase):
         discovery = [c for c in calls if not c[0].endswith('/messages')]
         self.assertTrue(all(at < 1 and timeout <= 0.65 for _, at, timeout in discovery),discovery)
         self.assertEqual(calls[len(discovery)][0],'/v1/mailboxes/box1/messages')
+
+    def test_hook_rediscovers_identity_after_rejoin(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            env, b = self.machine(root,'b',origin,self.peer_token(root)), str(uuid4())
+            self.tool(root,'send_to',peer='laptop2',key='k1',text='hi')
+            self.assertIn('waiting',self.ring(env,b))  # caches identity laptop2
+            (root / 'b/config/default.token').write_text(self.peer_token(root,'laptop3'))  # re-joined as laptop3
+            sent, _ = self.tool(root,'send_to',peer='laptop3',key='k2',text='hi again')
+            bells = [self.ring(env,b) for _ in range(2)]  # one extra hook to notice the stale cache is fine
+            self.assertIn('waiting',bells[1])
+            self.assertIn(sent['mailbox'],self.mcp(env,b,'bound')['mailboxes'])
+            with closing(sqlite3.connect(root / 'b/state/profiles/default' / f'{b}.sqlite')) as db:
+                self.assertEqual(db.execute("SELECT value FROM meta WHERE key='session'").fetchone(),('laptop3',))
