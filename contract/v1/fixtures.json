@@ -77,6 +77,15 @@
         ],
         "next_cursor": null
       }
+    ],
+    [
+      "PruneResult",
+      {
+        "pruned": [
+          "old-laptop",
+          "retired_ci"
+        ]
+      }
     ]
   ],
   "review": [
@@ -253,6 +262,12 @@
     [
       "Error",
       {
+        "code": "session_active"
+      }
+    ],
+    [
+      "Error",
+      {
         "code": "payload_too_large"
       }
     ],
@@ -379,6 +394,14 @@
         "session": "session_a",
         "agent": "rob",
         "admin": "yes"
+      }
+    ],
+    [
+      "PruneResult",
+      {
+        "pruned": [
+          "bad id"
+        ]
       }
     ]
   ]

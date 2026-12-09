@@ -198,3 +198,45 @@ class Store:
                     AND (closed_at IS NOT NULL OR expires_at<=?)''', (now,)).rowcount
         finally:
             db.close()
+
+
+# ---- Session pruning (admin) -------------------------------------------------------------------
+# A session is dead once it holds no unrevoked credential. A session that has only a pending
+# invite is dead too: it has never enrolled.
+
+DEAD = 'NOT EXISTS (SELECT 1 FROM credentials c WHERE c.session_id = s.id AND c.revoked = 0)'
+
+
+def is_dead(db, session):
+    return db.execute(f'SELECT 1 FROM logical_sessions s WHERE s.id=? AND {DEAD}', (session,)).fetchone() is not None
+
+
+def dead_sessions(db, exclude=None):
+    return [r[0] for r in db.execute(f'SELECT s.id FROM logical_sessions s WHERE {DEAD} AND s.id IS NOT ? ORDER BY s.id',
+                                     (exclude,))]
+
+
+def delete_session(db, session):
+    """Delete a session and every row that references it. The caller holds BEGIN IMMEDIATE.
+
+    messages.sender and receipts.caller are foreign keys, so the session's messages in other
+    sessions' mailboxes go too, with their receipts and the ack results that point at them.
+    Mailboxes it owns go with everything in them, other participants' messages included."""
+    if not db.in_transaction:
+        raise RuntimeError('session deletion requires a transaction')
+    sent = 'SELECT id FROM messages WHERE sender=:s'
+    for statement in (
+        "DELETE FROM mailboxes WHERE owner=:s",  # cascades messages, receipts, participants, write_results
+        f"DELETE FROM write_results WHERE action='ack' AND target IN ({sent})",  # no FK on target
+        "DELETE FROM write_results WHERE caller=:s",
+        "DELETE FROM receipts WHERE caller=:s",
+        "DELETE FROM messages WHERE sender=:s",  # cascades others' receipts on them
+        "DELETE FROM participants WHERE session=:s",
+        "DELETE FROM create_keys WHERE caller=:s",
+        "DELETE FROM invite_keys WHERE caller=:s",
+        "DELETE FROM invites WHERE session_id=:s",
+        "DELETE FROM approved_peers WHERE owner_id=:s OR peer_id=:s",
+        "DELETE FROM credentials WHERE session_id=:s",
+    ):
+        db.execute(statement, {'s': session})
+    return db.execute('DELETE FROM logical_sessions WHERE id=:s', {'s': session}).rowcount == 1

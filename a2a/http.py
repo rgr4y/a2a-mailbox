@@ -27,7 +27,12 @@ ROUTES = [(method, re.compile(path), action, schema) for method,path,action,sche
     ('POST',rf'/v1/mailboxes/{ID}/messages','send','Send'),
     ('POST',rf'/v1/mailboxes/{ID}/messages/{ID}/ack','ack','Empty'),
     ('POST',rf'/v1/mailboxes/{ID}/close','close','Empty'),
+    ('DELETE',rf'/v1/sessions/{ID}','prune_session',None),
+    ('POST',r'/v1/sessions/prune','prune_sessions','Empty'),
 )]
+ADMIN = {'invite','prune_session','prune_sessions'}
+# Session deletes are idempotent by nature: no Idempotency-Key, no query string.
+KEYLESS = {'prune_session','prune_sessions'}
 SCHEMA = json.loads((Path(__file__).resolve().parent.parent / 'contract/v1/schema.json').read_bytes())
 VALIDATORS = {name: Draft202012Validator({**SCHEMA, '$ref': f'#/$defs/{name}'})
               for name in ('PageQuery','Open','Send','Empty','Enroll','InviteRequest')}
@@ -63,8 +68,12 @@ def constant(_):
     raise ValueError('non-JSON number')
 
 
-def inputs(env, schema):
+def inputs(env, schema, action=None):
     query = env.get('QUERY_STRING','')
+    if action in KEYLESS:
+        if query:
+            raise invalid('query_not_allowed')
+        return {'body':json_body(env,schema)} if schema is not None else {}
     if schema is None:
         def code(detail):
             return Rejected(400,'invalid_cursor',detail)
@@ -154,6 +163,24 @@ def mint_invite(db, caller, key, body, now, origin):
     return 201, {'session':name,'url':url,'join':identity.join_command(url),'expires_at':expires_at}
 
 
+def prune_session(db, caller, session):
+    if session == caller:
+        raise invalid('self')
+    if db.execute('SELECT 1 FROM logical_sessions WHERE id=?',(session,)).fetchone() is None:
+        raise delivery.missing()
+    if not delivery.is_dead(db,session):
+        raise delivery.Error(409,'session_active')
+    delivery.delete_session(db,session)
+    return 204, {}
+
+
+def prune_dead(db, caller):
+    pruned = delivery.dead_sessions(db,exclude=caller)
+    for session in pruned:
+        delivery.delete_session(db,session)
+    return 200, {'pruned':pruned}
+
+
 def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, public_origin=None):
     origin = (public_origin or '').rstrip('/')
 
@@ -202,28 +229,30 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
                         raise delivery.Error(401,'unauthenticated')
                     actor = caller.session
                     try:
-                        args = inputs(env,schema)
+                        args = inputs(env,schema,action)
                         parse_error = None
                     except delivery.Error as e:
                         parse_error = e
                     with db:
-                        db.execute('BEGIN IMMEDIATE' if schema is not None else 'BEGIN')
+                        db.execute('BEGIN IMMEDIATE' if schema is not None or action in KEYLESS else 'BEGIN')
                         caller = identity.authenticate(db,auth)
                         if caller is None:
                             raise delivery.Error(401,'unauthenticated')
                         now = clock()
-                        if action == 'invite' and not identity.is_admin(db,actor):
+                        if action in ADMIN and not identity.is_admin(db,actor):
                             raise delivery.Error(403,'forbidden')
                         if parse_error:
-                            if target is not None and registry.get_active(db,actor,target,now) is None:
+                            if action not in ADMIN and target is not None and registry.get_active(db,actor,target,now) is None:
                                 raise delivery.missing()
                             raise parse_error
-                        if schema is None and args['after'] is not None:
+                        if action in ADMIN:
+                            pass
+                        elif schema is None and args['after'] is not None:
                             try:
                                 cursor_seq = store.position(actor,action,target,args['after'])
                             except delivery.Error:
                                 pass
-                        elif schema is not None and action != 'invite':
+                        elif schema is not None:
                             existed = replay_exists(db,actor,action,target,message,args['key'])
                         if action == 'session':
                             status, result = 200, {'session':caller.session,'agent':caller.agent,'admin':identity.is_admin(db,actor)}
@@ -232,6 +261,10 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
                         elif action == 'invite':
                             status, result = mint_invite(db,caller,args['key'],args['body'],now,origin)
                             target = result['session']
+                        elif action == 'prune_session':
+                            status, result = prune_session(db,actor,target)
+                        elif action == 'prune_sessions':
+                            status, result = prune_dead(db,actor)
                         else:
                             status, result = store.run(db,actor,action,now,mailbox=target,message=message,**args)
                         if action == 'open':
@@ -251,7 +284,7 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
             detail = type(e).__name__
             log_failure(e)
         audit({'actor':actor,'action':action,'target':target,'outcome':str(status)})
-        payload = delivery.canonical(result).encode('ascii')
+        payload = b'' if status == 204 else delivery.canonical(result).encode('ascii')
         if audit_store is not None:
             ok = status < 400
             validated = args is not None and parse_error is None
@@ -265,10 +298,13 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
                 'replayed':int(existed and ok),'cursor_seq':cursor_seq,
                 'result_id':(result.get('id') or result.get('message_id')) if ok and action != 'enroll' else None,
                 'participants':json.dumps(args['body'].get('participants',[])) if validated and action == 'open' else None,
-                'items':len(result['items']) if ok and 'items' in result else None,
+                'items':len(result.get('items',result.get('pruned',[]))) if ok and ('items' in result or 'pruned' in result) else None,
                 'detail':detail,
                 'body':delivery.canonical(args['body']) if validated and action == 'send' and audit_store.level == 'full' else None,
             })
+        if status == 204:  # no body, so no Content-Type or Content-Length (RFC 9110 8.6)
+            start_response(f'{status} {HTTPStatus(status).phrase}',[('Cache-Control','no-store')])
+            return []
         start_response(f'{status} {HTTPStatus(status).phrase}',[
             ('Content-Type','application/json'),('Content-Length',str(len(payload))),
             ('Cache-Control','no-store')])

@@ -265,3 +265,79 @@ class HttpTest(unittest.TestCase):
         for where in (json.dumps(rows), json.dumps(self.audit), repr([r.getMessage() for r in records])):
             self.assertNotIn(code,where)
             self.assertNotIn('mail.example',where)
+
+    def raw(self, method, path, caller='a', body=None, headers=None):
+        """Like request(), but returns (status, headers, raw bytes) so a 204 can be checked."""
+        hdrs = dict(headers or {})
+        if caller is not None:
+            hdrs['Authorization'] = 'Bearer ' + self.token[caller]
+        if body is not None:
+            hdrs.setdefault('Content-Type', 'application/json')
+            body = body if isinstance(body, bytes) else json.dumps(body).encode()
+        with closing(HTTPConnection('127.0.0.1',self.server.server_port,timeout=3)) as client:
+            client.request(method,'/v1'+path,body,hdrs)
+            out = client.getresponse()
+            return out.status, dict(out.getheaders()), out.read()
+
+    def add_session(self, name, *, credential='revoked', invite=False):
+        """credential: 'active', 'revoked' or None."""
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.register(db,identity.Identity(name,name))
+            if credential == 'active':
+                self.token[name] = identity.issue(db,name)
+            elif credential == 'revoked':
+                identity.revoke(db,identity.issue(db,name))
+            if invite:
+                identity.create_invite(db,name,10**12)
+
+    def test_prune_session_deletes_only_dead_sessions_and_is_admin_only(self):
+        self.make_admin()
+        self.add_session('dead')
+        self.assertEqual(self.request('DELETE','/sessions/dead','b'),(403,{'code':'forbidden'}))
+        self.assertEqual(self.request('DELETE','/sessions/dead',None),(401,{'code':'unauthenticated'}))
+        self.assertEqual(self.request('DELETE','/sessions/a'),(400,{'code':'invalid_request'}))
+        self.assertEqual(self.request('DELETE','/sessions/b'),(409,{'code':'session_active'}))
+        self.assertEqual(self.request('DELETE','/sessions/ghost'),(404,{'code':'not_found'}))
+        self.assertEqual(self.raw('DELETE','/sessions/dead?x=1')[0],400)
+        self.assertIn('dead',self.sessions())
+        status, headers, body = self.raw('DELETE','/sessions/dead')
+        self.assertEqual((status, body),(204, b''))
+        self.assertNotIn('Content-Type',headers)
+        self.assertNotIn('dead',self.sessions())
+        self.assertEqual(self.audit[-1],{'actor':'a','action':'prune_session','target':'dead','outcome':'204'})
+        self.assertEqual(self.request('DELETE','/sessions/dead'),(404,{'code':'not_found'}))
+        self.assertEqual(self.sessions(),['a','b','c'])
+
+    def test_bulk_prune_skips_active_sessions_and_caller(self):
+        self.make_admin()
+        self.add_session('dead1')
+        self.add_session('dead2')
+        # Pinned: a session with only a pending invite has no credential, so it counts as dead.
+        self.add_session('pending',credential=None,invite=True)
+        self.add_session('live',credential='active')
+        self.assertEqual(self.request('POST','/sessions/prune','b',body={}),(403,{'code':'forbidden'}))
+        self.assertEqual(self.request('POST','/sessions/prune',body={'x':1}),(400,{'code':'invalid_request'}))
+        self.assertEqual(self.request('POST','/sessions/prune',body={}),
+                         (200,{'pruned':['dead1','dead2','pending']}))
+        self.assertEqual(self.sessions(),['a','b','c','live'])
+        self.assertEqual(self.audit[-1],{'actor':'a','action':'prune_sessions','target':None,'outcome':'200'})
+        # No Idempotency-Key needed; a repeat prunes nothing more.
+        self.assertEqual(self.request('POST','/sessions/prune'),(200,{'pruned':[]}))
+
+    def test_prune_session_cascade_over_http(self):
+        self.make_admin()
+        self.add_session('doomed',credential='active')
+        _, box = self.request('POST','/mailboxes','b',key='k1',body={'type':'temporary','participants':['doomed','c']})
+        _, mine = self.request('POST','/mailboxes','doomed',key='k1',body={'type':'temporary','participants':['b']})
+        _, sent = self.request('POST',f'/mailboxes/{box["id"]}/messages','doomed',key='m1',body={'text':'bye'})
+        _, kept = self.request('POST',f'/mailboxes/{box["id"]}/messages','c',key='m1',body={'text':'stay'})
+        self.assertEqual(self.request('POST',f'/mailboxes/{box["id"]}/messages/{sent["id"]}/ack','b',key='a1',body={})[0],200)
+        self.assertEqual(self.request('POST',f'/mailboxes/{box["id"]}/messages/{kept["id"]}/ack','doomed',key='a1',body={})[0],200)
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.revoke(db,self.token['doomed'])
+        self.assertEqual(self.raw('DELETE','/sessions/doomed')[0],204)
+        status, out = self.request('GET',f'/mailboxes/{box["id"]}/messages','b')
+        self.assertEqual((status,[m['id'] for m in out['items']]),(200,[kept['id']]))
+        self.assertEqual(self.request('GET',f'/mailboxes/{mine["id"]}/messages','b'),(404,{'code':'not_found'}))
+        _, boxes = self.request('GET','/mailboxes','b')
+        self.assertEqual([m['participants'] for m in boxes['items']],[['b','c']])

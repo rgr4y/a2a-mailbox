@@ -363,6 +363,21 @@
       ],
       "additionalProperties": false
     },
+    "PruneResult": {
+      "type": "object",
+      "properties": {
+        "pruned": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OpaqueId"
+          }
+        }
+      },
+      "required": [
+        "pruned"
+      ],
+      "additionalProperties": false
+    },
     "Receipt": {
       "type": "object",
       "properties": {
@@ -406,6 +421,7 @@
             "idempotency_conflict",
             "conflict",
             "sticky_not_closable",
+            "session_active",
             "payload_too_large",
             "unsupported_media_type",
             "unavailable",
