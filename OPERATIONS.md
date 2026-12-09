@@ -7,9 +7,12 @@
 ```sh
 ./init.sh [ORIGIN] [NAME]
 ./init.sh https://mailbox.example.net:8444
+./init.sh --admin-session SESSION [ORIGIN]
 ```
 
 `ORIGIN` is the public https origin (the bridge rejects http). It is required the first time and saved to `.env` as `A2A_PUBLIC_ORIGIN`. `NAME` is the main session's name (default `master`). The script writes `.env` (`COMPOSE_PROFILES=console`, `A2A_UID`, `A2A_GID`, and `A2A_CONSOLE_ORIGIN` for an origin ending in `:8444`), starts the mailbox and console, issues `console/operator.token` and `console/mailbox.token` (both `0600`), and prints an admin invite URL plus the `/a2a-mailbox:join` line for your main Claude session. Re-running keeps state and tokens and prints a new invite under `master-2`, `master-3`, ... Tailscale Serve is still yours to configure (see Start and stop).
+
+`./init.sh --admin-session SESSION [ORIGIN]` promotes an already-joined session to admin instead of minting a new admin invite; it prints `Promoted SESSION to admin. Run /a2a-mailbox:invite <name> in that session.` and fails if no session has that name. Use it on servers set up before admin existed.
 
 ## Start and stop
 

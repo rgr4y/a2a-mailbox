@@ -12,7 +12,11 @@ DOCKER = '''#!/bin/sh
 echo "$*" >> "$STUB_LOG"
 case "$*" in
   *"a2a.console issue /console-init/operator.token"*) echo SECRET > console/operator.token; chmod 644 console/operator.token ;;
-  *"a2a.ops register"*) ;;
+  *"a2a.ops register"*) [ -z "${STUB_REGISTERED:-}" ] || { echo exists >&2; exit 3; } ;;
+  *"a2a.ops admin"*)
+    [ -z "${STUB_ADMIN_UNKNOWN:-}" ] || { echo unknown >&2; exit 4; }
+    for a in "$@"; do last=$a; done
+    echo "admin $last" ;;
   *"a2a.ops issue console /state/"*) all="$*"; f=state/${all##*/}; echo SECRET > "$f"; chmod 644 "$f" ;;
   *"a2a.ops invite"*)
     name=""; prev=""
@@ -125,6 +129,40 @@ class HostScriptTest(unittest.TestCase):
         self.assertIn('invite --admin rob master ', invites[0])
         self.assertIn('invite --admin rob master-2 https://mb.example:8444', invites[1])
         self.assertIn('Invite (expires in 60 min', res.stdout)
+
+    def test_init_admin_session_promotes_instead_of_inviting(self):
+        res = self.run_script('init.sh', '--admin-session', 'laptop', 'https://mb.example:8444')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = self.calls()
+        self.assertIn('compose exec -T mailbox python -m a2a.ops admin laptop', calls)
+        self.assertFalse(any('a2a.ops invite' in c for c in calls))
+        self.assertEqual(res.stdout.splitlines(), [
+            'Promoted laptop to admin. Run /a2a-mailbox:invite <name> in that session.',
+            'Console: https://mb.example:8445/  (token: ./console/operator.token)'])
+        self.assertNotIn(URL, res.stdout + res.stderr)
+        rerun = self.run_script('init.sh', '--admin-session', 'laptop')  # origin from .env
+        self.assertEqual(rerun.returncode, 0, rerun.stderr)
+
+    def test_init_admin_session_unknown_fails(self):
+        res = self.run_script('init.sh', '--admin-session', 'ghost', 'https://mb.example:8444', env={'STUB_ADMIN_UNKNOWN': '1'})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('ghost', res.stderr)
+        self.assertEqual(res.stdout, '')
+
+    def test_init_admin_session_rejects_bad_usage(self):
+        for args in (['--admin-session'], ['--admin-session', 'bad name'], ['--admin-session', 'x', 'https://a.example', 'extra']):
+            res = self.run_script('init.sh', *args)
+            self.assertNotEqual(res.returncode, 0, args)
+            self.assertIn('usage', res.stderr, args)
+        self.assertEqual(self.calls(), [])
+
+    def test_init_promotes_console_registered_before(self):
+        res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_REGISTERED': '1'})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = self.calls()
+        self.assertIn('compose exec -T mailbox python -m a2a.ops admin console', calls)
+        self.assertLess(calls.index('compose exec -T mailbox python -m a2a.ops admin console'),
+                        calls.index('compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token'))
 
     def test_invite_prints_join_command(self):
         (self.work / '.env').write_text('A2A_PUBLIC_ORIGIN=https://mb.example:8444\n')

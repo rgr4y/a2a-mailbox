@@ -7,11 +7,16 @@ set -eu
 usage() {
   cat >&2 <<'USAGE'
 usage: ./init.sh [ORIGIN] [NAME]
+       ./init.sh --admin-session SESSION [ORIGIN]
 
   ORIGIN  public https:// origin of the mailbox (http is rejected), e.g. https://mailbox.example.net:8444
           Required the first time (saved to .env as A2A_PUBLIC_ORIGIN).
   NAME    session name for your main Claude session (default: master; if taken,
           master-2, master-3, ...)
+
+  --admin-session SESSION
+          promote an already-joined session to admin instead of minting a new
+          admin invite (for servers set up before admin existed)
 
 Run on the mailbox host, from the Compose project directory. Needs docker.
 Prints a one-time admin invite URL and the /a2a-mailbox:join command to paste.
@@ -23,6 +28,13 @@ say() { echo "init.sh: $*" >&2; }
 die() { echo "init.sh: $*" >&2; exit 1; }
 
 case "${1:-}" in -h|--help) usage ;; esac
+admin_session=
+if [ "${1:-}" = --admin-session ]; then
+  [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
+  admin_session=$2
+  shift 2
+  printf '%s\n' "$admin_session" | grep -Eqx '[A-Za-z0-9_-]{1,128}' || { echo "init.sh: SESSION must match [A-Za-z0-9_-]{1,128}" >&2; usage; }
+fi
 [ "$#" -le 2 ] || usage
 cd "$(dirname "$0")"
 command -v docker >/dev/null 2>&1 || die "docker not found on PATH"
@@ -88,11 +100,28 @@ else
   rc=0
   docker compose exec -T mailbox python -m a2a.ops register --admin console console >"$log" 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || { cat "$log" >&2; die "could not register console session"; }
+  if [ "$rc" -eq 3 ]; then  # registered by an earlier run, maybe before admin existed
+    docker compose exec -T mailbox python -m a2a.ops admin console >"$log" 2>&1 \
+      || { cat "$log" >&2; die "could not make the console session an admin"; }
+  fi
   rm -f state/console.mailbox.token
   docker compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token >"$log" 2>&1 \
     || { cat "$log" >&2; die "could not issue console mailbox token"; }
   mv state/console.mailbox.token console/mailbox.token
   chmod 600 console/mailbox.token
+fi
+
+if [ -n "$admin_session" ]; then
+  say "[6/6] promoting $admin_session to admin"
+  rc=0
+  docker compose exec -T mailbox python -m a2a.ops admin "$admin_session" >"$log" 2>&1 || rc=$?
+  [ "$rc" -ne 4 ] || die "no session named $admin_session on this server; /a2a-mailbox:doctor in that session shows its name"
+  [ "$rc" -eq 0 ] || { cat "$log" >&2; die "could not promote $admin_session"; }
+  cat <<OUT
+Promoted $admin_session to admin. Run /a2a-mailbox:invite <name> in that session.
+Console: $console_url  (token: ./console/operator.token)
+OUT
+  exit 0
 fi
 
 say "[6/6] creating admin invite for $name"
