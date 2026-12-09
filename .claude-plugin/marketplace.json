@@ -1,1 +1,1 @@
-{"name":"a2a-local","owner":{"name":"Rob Vella","email":"rob.vella@prestigeinc.com"},"plugins":[{"name":"a2a-mailbox","description":"Agent mail via the A2A mailbox HTTP API","source":"./plugin/a2a-mailbox"}]}
+{"name":"a2a-local","owner":{"name":"Rob Vella","email":"rob.vella@prestigeinc.com"},"plugins":[{"name":"a2a-mailbox","description":"Agent mail via the A2A mailbox HTTP API","source":"./plugin/a2a-mailbox","displayName":"A2A Mailbox"}]}
