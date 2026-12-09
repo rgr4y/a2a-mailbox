@@ -1,6 +1,7 @@
 """WSGI application for the A2A mailbox operator console.
 
-Read-only except POST /api/invites, which proxies to the mailbox admin API."""
+Read-only except the admin writes (POST /api/invites, /api/sessions/{id}/prune and
+/api/sessions/prune-dead), which proxy to the mailbox admin API with console/mailbox.token."""
 import http.client
 import json
 import os
@@ -70,6 +71,8 @@ DEFAULT_UI_PREFS = {
 MAILBOX_ITEM_RE = re.compile(r'^/api/mailboxes/([^/]+)$')
 MAILBOX_MSGS_RE = re.compile(r'^/api/mailboxes/([^/]+)/messages$')
 MAILBOX_EXPORT_RE = re.compile(r'^/api/mailboxes/([^/]+)/export$')
+SESSION_PRUNE_RE = re.compile(r'^/api/sessions/([^/]+)/prune$')
+PRUNE_DEAD_PATH = '/api/sessions/prune-dead'
 SAFE_FILENAME_RE = re.compile(r'[^A-Za-z0-9._-]+')
 LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 DEFAULT_MAILBOX_URL = 'http://mailbox:8091'
@@ -124,31 +127,50 @@ def _read_invite_body(env):
     return {'name': data['name'], 'label': data.get('label', data['name'])}
 
 
-def _post_invite(mailbox_url, token, body, timeout=MAILBOX_TIMEOUT_S):
-    """Returns (status, json_dict) from the mailbox, or (502, mailbox_unreachable). Never logs."""
-    req = urllib.request.Request(
-        mailbox_url.rstrip('/') + '/v1/invites',
-        data=json.dumps(body, separators=(',', ':')).encode('utf-8'),
-        method='POST',
-        headers={
-            'Authorization': 'Bearer ' + token,
-            'Idempotency-Key': secrets.token_urlsafe(16)[:128],
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-        },
-    )
+def _read_empty_body(env):
+    """True for an application/json body that is exactly the empty object."""
+    try:
+        length = int(env.get('CONTENT_LENGTH') or 0)
+    except ValueError:
+        return False
+    ctype = (env.get('CONTENT_TYPE') or '').split(';', 1)[0].strip().lower()
+    if length <= 0 or length > MAX_INVITE_BODY or ctype != 'application/json':
+        return False
+    try:
+        return json.loads(env['wsgi.input'].read(length).decode('utf-8')) == {}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+
+
+def _call_mailbox(mailbox_url, token, method, path, body=None, *, idempotent=False, timeout=MAILBOX_TIMEOUT_S):
+    """Returns (status, json_dict) from the mailbox, or (502, mailbox_unreachable). Never logs.
+    A 204 comes back as (204, {}). idempotent=True sends a fresh Idempotency-Key."""
+    headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json'}
+    data = None
+    if body is not None:
+        data = json.dumps(body, separators=(',', ':')).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    if idempotent:
+        headers['Idempotency-Key'] = secrets.token_urlsafe(16)[:128]
+    req = urllib.request.Request(mailbox_url.rstrip('/') + path, data=data, method=method, headers=headers)
     try:
         try:
             with _OPENER.open(req, timeout=timeout) as resp:
                 status, raw = resp.status, resp.read()
         except urllib.error.HTTPError as err:
             status, raw = err.code, err.read()
+        if status == 204:
+            return 204, {}
         payload = json.loads(raw.decode('utf-8'))
     except (OSError, http.client.HTTPException, ValueError):
         return 502, {'code': 'mailbox_unreachable'}
     if status not in STATUS_TEXT or not isinstance(payload, dict):
         return 502, {'code': 'mailbox_unreachable'}
     return status, payload
+
+
+def _post_invite(mailbox_url, token, body, timeout=MAILBOX_TIMEOUT_S):
+    return _call_mailbox(mailbox_url, token, 'POST', '/v1/invites', body, idempotent=True, timeout=timeout)
 
 
 def _parse_bool(value, default=False):
@@ -400,6 +422,30 @@ def application(*, state_dir, console_dir, config=None, logger=None):
         except auth.CookieError:
             return None
 
+    def _admin_write(env, start_response, validate, call, unavailable):
+        """Shared gate for the admin write routes: Tailscale, cookie, origin, body, then token.
+        Returns (status, op_label, response)."""
+        if (env.get('REQUEST_METHOD') or 'GET').upper() != 'POST':
+            return 405, '', _respond_json(start_response, 405, {'code': 'method_not_allowed'})
+        if not _require_tailscale(env):
+            return 403, '', _respond_json(start_response, 403, {'code': 'forbidden'})
+        operator = _require_session(env)
+        if operator is None:
+            return 401, '', _respond_json(start_response, 401, {'code': 'unauthorized'})
+        label = operator.get('label', '')
+        if not auth.check_origin(env, _expected_origin(env, cfg['origin'])):
+            return 403, label, _respond_json(start_response, 403, {'code': 'forbidden'})
+        body = validate(env)
+        if body is None:
+            return 400, label, _respond_json(start_response, 400, {'code': 'bad_request'})
+        token = _read_mailbox_token(console_path)
+        if token is None:
+            return 503, label, _respond_json(start_response, 503, {'code': unavailable})
+        status, payload = call(token, body)
+        if status in (401, 403):  # revoked or non-admin console token: as if there were none
+            status, payload = 503, {'code': unavailable}
+        return status, label, _respond_json(start_response, status, payload)
+
     def _dispatch_api(path_info, qs, operator):
         now = int(time.time() * 1000)
 
@@ -610,36 +656,37 @@ def application(*, state_dir, console_dir, config=None, logger=None):
                     extra_headers=[('Set-Cookie', auth.clear_cookie())],
                 )
 
-            # POST /api/invites: the only write route. Tailscale, cookie, origin, body, then token.
+            # Admin writes, proxied to the mailbox API. Tailscale, cookie, origin, body, then token.
             if path_info == '/api/invites':
                 route_name = 'invite'
-                if method != 'POST':
-                    status = 405
-                    return _respond_json(start_response, 405, {'code': 'method_not_allowed'})
-                if not _require_tailscale(env):
-                    status = 403
-                    return _respond_json(start_response, 403, {'code': 'forbidden'})
-                operator = _require_session(env)
-                if operator is None:
-                    status = 401
-                    return _respond_json(start_response, 401, {'code': 'unauthorized'})
-                op_label = operator.get('label', '')
-                if not auth.check_origin(env, _expected_origin(env, cfg['origin'])):
-                    status = 403
-                    return _respond_json(start_response, 403, {'code': 'forbidden'})
-                body = _read_invite_body(env)
-                if body is None:
-                    status = 400
-                    return _respond_json(start_response, 400, {'code': 'bad_request'})
-                token = _read_mailbox_token(console_path)
-                if token is None:
-                    status = 503
-                    return _respond_json(start_response, 503, {'code': 'invites_unavailable'})
                 # The 201 body holds a one-time invite code: returned, never logged.
-                status, payload = _post_invite(cfg['mailbox_url'], token, body)
-                if status in (401, 403):  # revoked or non-admin console token: as if there were none
-                    status, payload = 503, {'code': 'invites_unavailable'}
-                return _respond_json(start_response, status, payload)
+                status, op_label, resp = _admin_write(
+                    env, start_response, _read_invite_body,
+                    lambda token, body: _post_invite(cfg['mailbox_url'], token, body), 'invites_unavailable')
+                return resp
+
+            if path_info == PRUNE_DEAD_PATH:
+                route_name = 'prune_dead'
+                status, op_label, resp = _admin_write(
+                    env, start_response, lambda e: {} if _read_empty_body(e) else None,
+                    lambda token, body: _call_mailbox(cfg['mailbox_url'], token, 'POST', '/v1/sessions/prune', {}),
+                    'admin_unavailable')
+                return resp
+
+            m_prune = SESSION_PRUNE_RE.match(path_info)
+            if m_prune:
+                route_name = 'prune_session'
+                session_id = m_prune.group(1)  # raw path segment: only a bare identifier is forwarded
+
+                def prune_one(token, body):
+                    st, payload = _call_mailbox(cfg['mailbox_url'], token, 'DELETE', '/v1/sessions/' + session_id)
+                    return (200, {'pruned': [session_id]}) if st == 204 else (st, payload)
+
+                status, op_label, resp = _admin_write(
+                    env, start_response,
+                    lambda e: {} if ID_RE.fullmatch(session_id) and _read_empty_body(e) else None,
+                    prune_one, 'admin_unavailable')
+                return resp
 
             # All other /api/* routes require GET + Tailscale (if configured) + valid session cookie
             if path_info.startswith('/api/'):

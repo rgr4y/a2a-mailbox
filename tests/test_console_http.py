@@ -22,7 +22,7 @@ class _Quiet(WSGIRequestHandler):
 
 
 class StubMailbox:
-    """Records POST /v1/invites calls and answers with a canned status and body."""
+    """Records mailbox API calls and answers with a canned status and body (none for 204)."""
 
     def __init__(self, status=201, payload=None):
         self.calls = []
@@ -38,6 +38,9 @@ class StubMailbox:
                 'authorization': env.get('HTTP_AUTHORIZATION'), 'key': env.get('HTTP_IDEMPOTENCY_KEY'),
                 'content_type': env.get('CONTENT_TYPE'), 'body': json.loads(env['wsgi.input'].read(length) or b'null'),
             })
+            if self.status == 204:
+                start_response('204 No Content', [])
+                return []
             body = json.dumps(self.payload).encode()
             start_response(f'{self.status} X', [('Content-Type', 'application/json'), ('Content-Length', str(len(body)))])
             return [body]
@@ -515,6 +518,112 @@ class ConsoleInviteTest(ConsoleBase):
         st, _, body = self._invite({'name': 'laptop'})
         self.assertEqual(st, 503, 'symlink')
         self.assertEqual(self.stub.calls, [])
+
+
+class ConsolePruneTest(ConsoleBase):
+    """POST /api/sessions/{id}/prune and /api/sessions/prune-dead: proxied like /api/invites."""
+
+    def setUp(self):
+        super().setUp()
+        self.stub = StubMailbox(status=204)
+        self.addCleanup(self.stub.close)
+        self.mailbox_token = 'mbtoken-' + 'q' * 40
+        path = self.console_dir / 'mailbox.token'
+        path.write_text(self.mailbox_token + '\n', encoding='ascii')
+        os.chmod(path, 0o600)
+        self.app = console_app.application(
+            state_dir=self.state_dir, console_dir=self.console_dir,
+            config={'origin': self.origin, 'mailbox_url': self.stub.url}, logger=self.logger,
+        )
+        _, hdrs, _ = self._login()
+        self.cookie = self._cookie_from(hdrs)
+
+    def _post(self, path, body=b'{}', *, cookie=True, origin=True, ctype='application/json', app=None, method='POST'):
+        hdrs = {}
+        if ctype:
+            hdrs['Content-Type'] = ctype
+        if cookie:
+            hdrs['Cookie'] = self.cookie
+        if origin:
+            hdrs['Origin'] = self.origin if origin is True else origin
+        return call_wsgi(app or self.app, method, path, body=body, headers=hdrs)
+
+    def test_prune_routes_check_tailscale_cookie_origin_and_body_first(self):
+        ts_app = console_app.application(
+            state_dir=self.state_dir, console_dir=self.console_dir,
+            config={'origin': self.origin, 'mailbox_url': self.stub.url, 'tailscale_logins': ['rob@example.com']},
+            logger=self.logger,
+        )
+        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead'):
+            st, h, body = self._post(path, app=ts_app)
+            self.assertEqual((st, json.loads(body)['code']), (403, 'forbidden'), path)
+            st, h, body = self._post(path, cookie=False)
+            self.assertEqual((st, json.loads(body)['code']), (401, 'unauthorized'), path)
+            self._assert_security_headers(h)
+            for origin in (False, 'https://evil.example'):
+                st, _, body = self._post(path, origin=origin)
+                self.assertEqual((st, json.loads(body)['code']), (403, 'forbidden'), (path, origin))
+            for ctype, raw in (('text/plain', b'{}'), (None, b'{}'), ('application/json', b'{"x":1}'),
+                               ('application/json', b'not json'), ('application/json', b'[]')):
+                st, _, body = self._post(path, raw, ctype=ctype)
+                self.assertEqual((st, json.loads(body)['code']), (400, 'bad_request'), (path, ctype, raw))
+            st, _, _ = self._post(path, method='GET')
+            self.assertEqual(st, 405, path)
+        for bad in ('/api/sessions/bad%20id/prune', '/api/sessions/a.b/prune'):
+            st, _, body = self._post(bad)
+            self.assertEqual((st, json.loads(body)['code']), (400, 'bad_request'), bad)
+        self.assertEqual(self.stub.calls, [])
+
+    def test_prune_session_proxies_delete(self):
+        st, h, body = self._post('/api/sessions/old-laptop/prune')
+        self.assertEqual((st, json.loads(body)), (200, {'pruned': ['old-laptop']}))
+        self._assert_security_headers(h)
+        call, = self.stub.calls
+        self.assertEqual((call['method'], call['path'], call['body']), ('DELETE', '/v1/sessions/old-laptop', None))
+        self.assertEqual(call['authorization'], 'Bearer ' + self.mailbox_token)
+        self.assertIsNone(call['key'])
+        for status, code in ((409, 'session_active'), (404, 'not_found'), (400, 'invalid_request')):
+            self.stub.status, self.stub.payload = status, {'code': code}
+            st, _, body = self._post('/api/sessions/old-laptop/prune')
+            self.assertEqual((st, json.loads(body)), (status, {'code': code}))
+
+    def test_prune_dead_proxies_bulk_prune(self):
+        self.stub.status, self.stub.payload = 200, {'pruned': ['a1', 'b2']}
+        st, h, body = self._post('/api/sessions/prune-dead')
+        self.assertEqual((st, json.loads(body)), (200, {'pruned': ['a1', 'b2']}))
+        self._assert_security_headers(h)
+        call, = self.stub.calls
+        self.assertEqual((call['method'], call['path'], call['body']), ('POST', '/v1/sessions/prune', {}))
+        self.assertEqual(call['content_type'], 'application/json')
+        self.assertEqual(call['authorization'], 'Bearer ' + self.mailbox_token)
+
+    def test_prune_admin_failures_map_to_admin_unavailable(self):
+        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead'):
+            for status, code in ((401, 'unauthenticated'), (403, 'forbidden')):
+                self.stub.status, self.stub.payload = status, {'code': code}
+                st, h, body = self._post(path)
+                self.assertEqual((st, json.loads(body)), (503, {'code': 'admin_unavailable'}), (path, status))
+                self._assert_security_headers(h)
+        (self.console_dir / 'mailbox.token').unlink()
+        calls = len(self.stub.calls)
+        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead'):
+            st, _, body = self._post(path)
+            self.assertEqual((st, json.loads(body)['code']), (503, 'admin_unavailable'), path)
+        self.assertEqual(len(self.stub.calls), calls)
+        self.stub.close()
+        self._write_token()
+        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead'):
+            st, _, body = self._post(path)
+            self.assertEqual((st, json.loads(body)['code']), (502, 'mailbox_unreachable'), path)
+        logs = self.log_buf.getvalue()
+        self.assertNotIn(self.mailbox_token, logs)
+        routes = {json.loads(line).get('route') for line in logs.splitlines()}
+        self.assertTrue({'prune_session', 'prune_dead'} <= routes, routes)
+
+    def _write_token(self):
+        path = self.console_dir / 'mailbox.token'
+        path.write_text(self.mailbox_token + '\n', encoding='ascii')
+        os.chmod(path, 0o600)
 
 
 if __name__ == '__main__':
