@@ -119,7 +119,7 @@ class Store:
         if action in ('list','read'):
             seq = self.position(caller, action, mailbox, after)
             if action == 'list':
-                pairs = [(box.seq,mailbox_json(box,participants=registry.participants(db,box))) for box in registry.list_active(db,caller,now,seq)]
+                pairs = [(box.seq,mailbox_json(box,participants=registry.participants(db,box) if box.type == 'temporary' else None)) for box in registry.list_active(db,caller,now,seq)]
             else:
                 pairs = [(n, {'id':i,'sender':s,'created_at':timestamp(t), **json.loads(b)})
                          for n,i,s,t,b in db.execute('''SELECT seq,id,sender,created_at,body FROM messages
@@ -180,12 +180,14 @@ class Store:
             try:
                 box = (registry.open_sticky(db,caller,now) if body['type'] == 'sticky' else
                        registry.open_temporary(db,caller,peers,now,require_grants=self.require_grants))
+            except registry.UnknownPeer:
+                raise missing() from None
             except registry.UnapprovedPeer:
                 raise Error(403, 'unapproved_peer') from None
             except ValueError:
                 raise Error(400, 'invalid_request') from None
             db.execute('INSERT INTO create_keys VALUES (?,?,?,?)',(caller,key,box.id,fingerprint))
-        return (201 if box.type == 'temporary' else 200), mailbox_json(box,original=True,participants=registry.participants(db,box))
+        return (201 if box.type == 'temporary' else 200), mailbox_json(box,original=True,participants=registry.participants(db,box) if box.type == 'temporary' else None)
 
     def prune(self, now):
         db = registry.connect(self.path)

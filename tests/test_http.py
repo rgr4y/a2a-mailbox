@@ -75,6 +75,12 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertEqual([m['participants'] for m in out['items']],[['a','c']])
 
+    def test_open_temporary_unknown_peer_is_not_found(self):
+        self.assertEqual(self.request('POST','/mailboxes',key='k1',body={'type':'temporary','participants':['nobody']}),
+                         (404,{'code':'not_found'}))
+        with closing(registry.connect(self.store.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM mailboxes WHERE type='temporary'").fetchone()[0],0)
+
     def test_unapproved_peer_when_grants_required(self):
         self.store.require_grants = True
         self.assertEqual(self.request('POST','/mailboxes',key='k1',body={'type':'temporary','participants':['c']}),

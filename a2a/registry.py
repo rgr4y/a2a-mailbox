@@ -15,6 +15,10 @@ class UnapprovedPeer(Exception):
     pass
 
 
+class UnknownPeer(Exception):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class Mailbox:
     seq: int
@@ -75,6 +79,8 @@ def open_temporary(db: Connection, caller: str, peers: list[str], now: int, *, r
     # Acquire the write transaction before checking grants when using a default connection.
     if not db.in_transaction:
         db.execute('BEGIN IMMEDIATE')
+    if any(db.execute('SELECT 1 FROM logical_sessions WHERE id=?', (peer,)).fetchone() is None for peer in peers):
+        raise UnknownPeer()
     if require_grants and any(not approved_peer(db,caller,peer) for peer in peers):
         raise UnapprovedPeer()
     mailbox_id = token_urlsafe(24)
