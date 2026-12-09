@@ -119,6 +119,52 @@ class PluginTest(unittest.TestCase):
                     thread.join()
 
 
+    def enroll_env(self, root):
+        return {'PATH':os.environ['PATH'],'HOME':str(root),'A2A_CONFIG_DIR':str(root/'config'),
+                'A2A_STATE_DIR':str(root/'state'),'A2A_ALLOW_LOOPBACK_TEST':'1'}
+
+    def enroll(self, root, url):
+        return subprocess.run([sys.executable,str(PLUGIN),'enroll'],input=url,
+                              capture_output=True,text=True,env=self.enroll_env(root))
+
+    def invite(self, root):
+        with closing(registry.connect(root / 'server.sqlite')) as db, db:
+            identity.register(db,identity.Identity('tester','joiner'))
+            return identity.create_invite(db,'joiner',4102444800000)
+
+    def test_enroll_writes_profile_and_doctor_passes(self):
+        with mailbox_server() as (root, token, origin, audit):
+            done = self.enroll(root,f'{origin}/#{self.invite(root)}\n')
+            self.assertEqual((done.returncode,json.loads(done.stdout)),(0,{'ok':True,'profile':'default'}))
+            config = root / 'config'
+            self.assertEqual((config / 'default.token').stat().st_mode & 0o777,0o600)
+            self.assertEqual(json.loads((config / 'default.json').read_text()),{'origin':origin})
+            self.assertNotIn((config / 'default.token').read_text(),done.stdout+done.stderr)
+            env = self.enroll_env(root) | {'CLAUDE_CODE_SESSION_ID':str(uuid4())}
+            req = {'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'doctor','arguments':{}}}
+            out = subprocess.run([sys.executable,str(PLUGIN),'mcp'],input=json.dumps(req)+'\n',
+                                 capture_output=True,text=True,env=env,check=True).stdout
+            self.assertTrue(json.loads(json.loads(out)['result']['content'][0]['text'])['ok'])
+
+    def test_enroll_refuses_existing_token_without_network(self):
+        with mailbox_server() as (root, token, origin, audit):
+            url = f'{origin}/#{self.invite(root)}'
+            write_profile(root / 'config','default',origin,token)
+            before = list(audit)
+            done = self.enroll(root,url)
+            self.assertEqual((done.returncode,json.loads(done.stdout)['code']),(1,'profile_exists'))
+            self.assertEqual(audit,before)
+            (root / 'config' / 'default.token').unlink()
+            self.assertEqual(self.enroll(root,url).returncode,0)
+
+    def test_enroll_rejects_malformed_invites(self):
+        with mailbox_server() as (root, token, origin, audit):
+            code = 'A' * 43
+            for url in (f'http://example.com/#{code}',f'{origin}/v1/#{code}',f'{origin}/',f'{origin}/#short'):
+                done = self.enroll(root,url)
+                self.assertEqual((done.returncode,json.loads(done.stdout)['code']),(1,'invalid_invite'),url)
+            self.assertEqual(audit,[])
+
     def test_codex_profile_keys_state_by_session(self):
         with mailbox_server() as (root, token, origin, audit):
             config = root / 'config'
