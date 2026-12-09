@@ -263,7 +263,8 @@ TOOL_SPECS = {
     'join': ('Enroll this machine from a one-time invite URL (the full https://.../#code string). Works before any profile exists.',
              {'invite':TEXT},('invite',)),
     'invite': ('Create a one-time invite for a new session name (admin only). Returns its URL and join command. '
-               'If not confirmed or conflict, invite again with a new name.',
+               'Choose an idempotency key before inviting and reuse it with the same name on not confirmed. '
+               'On conflict the name is taken or the key already made an invite: invite again with a new name.',
                {'name':IDENTIFIER,'key':IDENTIFIER,'label':IDENTIFIER,'admin':BOOLEAN},('name','key')),
     'doctor': ('Check configuration and authentication without writing or returning correspondence.',{},()),
     'bound': ('List mailbox addresses bound to this session.',{},()),
@@ -310,7 +311,10 @@ def invoke(name, args, agent_session_id=None):
         return confirm(session,box,args['batch'])
     if name == 'join':
         enrolled = enroll_url(args['invite'],session.profile)
-        me = Client(session.profile).call('GET',timeout=5,base='/v1/session')
+        try:
+            me = Client(session.profile).call('GET',timeout=5,base='/v1/session')
+        except Problem:
+            me = {}  # enrolled already (invite burned): report success without identity, never roll back
         return {'ok':True,'profile':enrolled['profile'],'session':me.get('session'),'label':me.get('agent')}
     client = Client(session.profile)
     if name == 'invite':

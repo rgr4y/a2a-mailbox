@@ -18,7 +18,7 @@ PLUGIN = Path(__file__).resolve().parents[1] / 'plugin/a2a-mailbox/bridge.py'
 
 
 @contextmanager
-def mailbox_server(admin=False):
+def mailbox_server(admin=False, wrap=None):
     """Yield a temp root, a bearer token, the loopback origin and the server audit log."""
     with TemporaryDirectory() as temp:
         root = Path(temp)
@@ -30,7 +30,8 @@ def mailbox_server(admin=False):
         audit = []
         with make_server('127.0.0.1',0,None,handler_class=Quiet) as server:
             origin = f'http://127.0.0.1:{server.server_port}'
-            server.set_app(http.application(store,audit=audit.append,public_origin=origin))
+            app = http.application(store,audit=audit.append,public_origin=origin)
+            server.set_app(wrap(app) if wrap else app)
             thread = Thread(target=server.serve_forever)
             thread.start()
             try:
@@ -161,6 +162,21 @@ class PluginTest(unittest.TestCase):
             self.assertEqual(result,{'ok':True,'profile':'default','session':'joiner','label':'tester'})
             self.assertNotIn((root / 'config' / 'default.token').read_text(),raw)
             self.assertEqual(self.tool(root,'doctor')[0]['session'],'joiner')
+
+    def test_join_tool_succeeds_without_identity_when_session_lookup_fails(self):
+        def no_session(app):
+            def wrapped(env, start_response):
+                if env['PATH_INFO'] == '/v1/session':
+                    start_response('404 Not Found',[('Content-Type','application/json')])
+                    return [b'{"error":"not_found"}']
+                return app(env,start_response)
+            return wrapped
+        with mailbox_server(wrap=no_session) as (root, token, origin, audit):
+            result, raw = self.tool(root,'join',invite=f'{origin}/#{self.invite(root)}')
+            self.assertEqual(result,{'ok':True,'profile':'default','session':None,'label':None})
+            credential = (root / 'config' / 'default.token').read_text()
+            self.assertEqual(len(credential),43)
+            self.assertNotIn(credential,raw)
 
     def test_join_tool_refuses_existing_profile(self):
         with mailbox_server() as (root, token, origin, audit):
