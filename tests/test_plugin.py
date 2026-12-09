@@ -18,21 +18,23 @@ PLUGIN = Path(__file__).resolve().parents[1] / 'plugin/a2a-mailbox/bridge.py'
 
 
 @contextmanager
-def mailbox_server():
+def mailbox_server(admin=False):
     """Yield a temp root, a bearer token, the loopback origin and the server audit log."""
     with TemporaryDirectory() as temp:
         root = Path(temp)
         store = delivery.Store(root / 'server.sqlite', b'K' * 32)
         store.install()
         with closing(registry.connect(store.path)) as db, db:
-            identity.register(db,identity.Identity('tester','test'))
+            identity.register(db,identity.Identity('tester','test'),admin=admin)
             token = identity.issue(db,'test')
         audit = []
-        with make_server('127.0.0.1',0,http.application(store,audit=audit.append),handler_class=Quiet) as server:
+        with make_server('127.0.0.1',0,None,handler_class=Quiet) as server:
+            origin = f'http://127.0.0.1:{server.server_port}'
+            server.set_app(http.application(store,audit=audit.append,public_origin=origin))
             thread = Thread(target=server.serve_forever)
             thread.start()
             try:
-                yield root, token, f'http://127.0.0.1:{server.server_port}', audit
+                yield root, token, origin, audit
             finally:
                 server.shutdown()
                 thread.join()
@@ -145,6 +147,49 @@ class PluginTest(unittest.TestCase):
             out = subprocess.run([sys.executable,str(PLUGIN),'mcp'],input=json.dumps(req)+'\n',
                                  capture_output=True,text=True,env=env,check=True).stdout
             self.assertTrue(json.loads(json.loads(out)['result']['content'][0]['text'])['ok'])
+
+    def tool(self, root, tool, session=None, **arguments):
+        env = self.enroll_env(root) | {'CLAUDE_CODE_SESSION_ID':session or str(uuid4())}
+        req = {'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':tool,'arguments':arguments}}
+        out = subprocess.run([sys.executable,str(PLUGIN),'mcp'],input=json.dumps(req)+'\n',
+                             capture_output=True,text=True,env=env,check=True).stdout
+        return json.loads(json.loads(out)['result']['content'][0]['text']), out
+
+    def test_join_tool_enrolls_and_reports_identity(self):
+        with mailbox_server() as (root, token, origin, audit):
+            result, raw = self.tool(root,'join',invite=f'{origin}/#{self.invite(root)}')
+            self.assertEqual(result,{'ok':True,'profile':'default','session':'joiner','label':'tester'})
+            self.assertNotIn((root / 'config' / 'default.token').read_text(),raw)
+            self.assertEqual(self.tool(root,'doctor')[0]['session'],'joiner')
+
+    def test_join_tool_refuses_existing_profile(self):
+        with mailbox_server() as (root, token, origin, audit):
+            url = f'{origin}/#{self.invite(root)}'
+            write_profile(root / 'config','default',origin,token)
+            before = list(audit)
+            self.assertEqual(self.tool(root,'join',invite=url)[0],{'ok':False,'code':'profile_exists'})
+            self.assertEqual(audit,before)
+            env = self.enroll_env(root)
+            req = {'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'join','arguments':{'invite':url}}}
+            out = subprocess.run([sys.executable,str(PLUGIN),'mcp'],input=json.dumps(req)+'\n',
+                                 capture_output=True,text=True,env=env,check=True).stdout
+            self.assertEqual(json.loads(json.loads(out)['result']['content'][0]['text'])['code'],'session_not_opted_in')
+
+    def test_invite_tool_returns_url_and_join_command(self):
+        with mailbox_server(admin=True) as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            result, _ = self.tool(root,'invite',name='newbie',key='k1',label='helper')
+            self.assertEqual(result['session'],'newbie')
+            self.assertTrue(result['url'].startswith(origin+'/#'))
+            self.assertIn(result['url'],result['join'])
+            self.assertIsInstance(result['expires_at'],int)
+            self.assertEqual(self.tool(root,'invite',name='newbie',key='k2')[0],{'ok':False,'code':'conflict'})
+            self.assertEqual(self.tool(root,'invite',name='x',key='k3',admin='yes')[0]['code'],'invalid_arguments')
+
+    def test_invite_tool_forbidden_for_non_admin(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            self.assertEqual(self.tool(root,'invite',name='newbie',key='k1')[0],{'ok':False,'code':'forbidden'})
 
     def test_enroll_refuses_existing_token_without_network(self):
         with mailbox_server() as (root, token, origin, audit):

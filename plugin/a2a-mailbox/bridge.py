@@ -258,7 +258,13 @@ def hook(event):
 
 TEXT = {'type':'string'}
 IDENTIFIER = {'type':'string','pattern':'^[A-Za-z0-9_-]{1,128}$'}
+BOOLEAN = {'type':'boolean'}
 TOOL_SPECS = {
+    'join': ('Enroll this machine from a one-time invite URL (the full https://.../#code string). Works before any profile exists.',
+             {'invite':TEXT},('invite',)),
+    'invite': ('Create a one-time invite for a new session name (admin only). Returns its URL and join command. '
+               'If not confirmed or conflict, invite again with a new name.',
+               {'name':IDENTIFIER,'key':IDENTIFIER,'label':IDENTIFIER,'admin':BOOLEAN},('name','key')),
     'doctor': ('Check configuration and authentication without writing or returning correspondence.',{},()),
     'bound': ('List mailbox addresses bound to this session.',{},()),
     'open_sticky': ('Open or resume your sticky mailbox and bind it locally.',{'key':IDENTIFIER},('key',)),
@@ -293,6 +299,8 @@ def invoke(name, args, agent_session_id=None):
             raise Problem('invalid_arguments')
         if shape == TEXT and not isinstance(value,str):
             raise Problem('invalid_arguments')
+        if shape == BOOLEAN and not isinstance(value,bool):
+            raise Problem('invalid_arguments')
     box = args.get('mailbox')
     suffix = f'/{box}/messages'
     key = args.get('key')
@@ -300,7 +308,14 @@ def invoke(name, args, agent_session_id=None):
         return {'mailboxes':[box for box,_ in bindings(session)]}
     if name == 'confirm_read':
         return confirm(session,box,args['batch'])
+    if name == 'join':
+        enrolled = enroll_url(args['invite'],session.profile)
+        me = Client(session.profile).call('GET',timeout=5,base='/v1/session')
+        return {'ok':True,'profile':enrolled['profile'],'session':me.get('session'),'label':me.get('agent')}
     client = Client(session.profile)
+    if name == 'invite':
+        return client.call('POST',key=key,timeout=10,base='/v1/invites',
+                           body={k:args[k] for k in ('name','label','admin') if k in args})
     if name == 'doctor':
         client.call('GET',timeout=2)
         try:
@@ -374,14 +389,14 @@ def rpc(req):
     return response
 
 
-def enroll(invite):
-    """Redeem a one-time invite URL (<origin>/#<code>) and write the local profile; the token is never printed."""
+def enroll_url(invite, profile=None):
+    """Redeem a one-time invite URL (<origin>/#<code>) and write the local profile; the token is never returned."""
     origin, _, code = invite.strip().partition('#')
     try:
         url = checked_origin(origin)
     except Problem:
         raise Problem('invalid_invite') from None
-    profile = os.environ.get('A2A_PROFILE','default')
+    profile = profile or os.environ.get('A2A_PROFILE','default')
     if TOKEN.fullmatch(code) is None or PROFILE.fullmatch(profile) is None:
         raise Problem('invalid_invite')
     path = config_path(profile)
@@ -458,7 +473,7 @@ def main():
                 continue
     elif sys.argv[1:] == ['enroll']:
         try:
-            result = enroll(sys.stdin.read(4096))
+            result = enroll_url(sys.stdin.read(4096))
         except Problem as problem:
             result = {'ok':False,'code':problem.result['code']}
         except OSError:
