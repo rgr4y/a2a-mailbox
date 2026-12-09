@@ -389,11 +389,16 @@ def conversation(client, me, peer):
 
 
 def send_to(client, session, peer, key, body):
-    me = client.call('GET',base='/v1/session')['session']
-    box = conversation(client,me,peer) or client.call(
-        'POST',key=key+'-open',body={'type':'temporary','participants':[peer]})
-    bind(session,box['id'])
-    return {'mailbox':box['id'],'message':client.call('POST',f"/{box['id']}/messages",key=key,body=body)}
+    try:
+        me = client.call('GET',base='/v1/session')['session']
+        box = conversation(client,me,peer) or client.call(
+            'POST',key=key+'-open',body={'type':'temporary','participants':[peer]})
+        bind(session,box['id'])
+        return {'mailbox':box['id'],'message':client.call('POST',f"/{box['id']}/messages",key=key,body=body)}
+    except Problem as problem:
+        if 'idempotency_key' in problem.result:
+            problem.result['idempotency_key'] = key  # the caller retries with its own key, never '<key>-open'
+        raise
 
 
 def codex_session_id(params):

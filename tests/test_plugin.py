@@ -8,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest import mock
 from uuid import uuid4
 from wsgiref.simple_server import make_server
 
@@ -246,6 +247,59 @@ class PluginTest(unittest.TestCase):
                 db.execute('UPDATE mailboxes SET expires_at=1 WHERE id=?',(first['mailbox'],))
             second, _ = self.tool(root,'send_to',me,peer='laptop2',key='k2',text='again')
             self.assertNotEqual(first['mailbox'],second['mailbox'])
+
+    @staticmethod
+    def drop_first(suffix):
+        """Run the first matching POST on the server, then answer 503, so the client cannot tell it committed."""
+        def wrap(app):
+            seen = []
+            def wrapped(env, start_response):
+                if env['REQUEST_METHOD'] == 'POST' and env['PATH_INFO'].endswith(suffix) and not seen:
+                    seen.append(1)
+                    app(env,lambda *a, **k: None)
+                    start_response('503 Service Unavailable',[('Content-Type','application/json')])
+                    return [b'{"error":"unavailable"}']
+                return app(env,start_response)
+            return wrapped
+        return wrap
+
+    def counts(self, root):
+        with closing(registry.connect(root / 'server.sqlite')) as db:
+            return tuple(db.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in ('mailboxes','messages'))
+
+    def test_send_to_unconfirmed_open_retries_with_callers_key(self):
+        with mailbox_server(wrap=self.drop_first('/v1/mailboxes')) as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            self.add_peer(root)
+            me = str(uuid4())
+            lost, _ = self.tool(root,'send_to',me,peer='laptop2',key='k1',text='hi')
+            self.assertEqual(lost,{'ok':False,'code':'unavailable','status':'not confirmed','idempotency_key':'k1'})
+            done, _ = self.tool(root,'send_to',me,peer='laptop2',key='k1',text='hi')
+            self.assertEqual(done['message']['text'],'hi')
+            self.assertEqual(self.counts(root),(1,1))
+
+    def test_send_to_unconfirmed_send_retries_with_callers_key(self):
+        with mailbox_server(wrap=self.drop_first('/messages')) as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            self.add_peer(root)
+            me = str(uuid4())
+            lost, _ = self.tool(root,'send_to',me,peer='laptop2',key='k'*120,text='hi')
+            self.assertEqual(lost,{'ok':False,'code':'unavailable','status':'not confirmed','idempotency_key':'k'*120})
+            done, _ = self.tool(root,'send_to',me,peer='laptop2',key='k'*120,text='hi')
+            self.assertEqual(done['message']['text'],'hi')
+            self.assertEqual(self.counts(root),(1,1))
+
+    def test_send_to_finds_conversation_on_later_page(self):
+        with mailbox_server() as (root, token, origin, audit), mock.patch.object(registry,'PAGE_SIZE',2):
+            write_profile(root / 'config','default',origin,token)
+            me = str(uuid4())
+            for name in ('p1','p2','p3','laptop2'):
+                self.add_peer(root,name)
+            boxes = [self.tool(root,'send_to',me,peer=name,key='k-'+name,text='x')[0]['mailbox'] for name in ('p1','p2','p3','laptop2')]
+            self.assertEqual(len(set(boxes)),4)
+            again, _ = self.tool(root,'send_to',me,peer='laptop2',key='k-again',text='y')
+            self.assertEqual(again['mailbox'],boxes[3])
+            self.assertEqual(self.counts(root)[0],4)
 
     def test_enroll_refuses_existing_token_without_network(self):
         with mailbox_server() as (root, token, origin, audit):
