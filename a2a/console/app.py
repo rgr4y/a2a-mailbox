@@ -1,8 +1,15 @@
-"""Read-only WSGI application for the A2A mailbox operator console."""
+"""WSGI application for the A2A mailbox operator console.
+
+Read-only except POST /api/invites, which proxies to the mailbox admin API."""
+import http.client
 import json
 import os
 import re
+import secrets
+import stat
 import time
+import urllib.error
+import urllib.request
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs, unquote
@@ -37,13 +44,18 @@ CONTENT_TYPES = {
 
 STATUS_TEXT = {
     200: '200 OK',
+    201: '201 Created',
     400: '400 Bad Request',
     401: '401 Unauthorized',
     403: '403 Forbidden',
     404: '404 Not Found',
     405: '405 Method Not Allowed',
+    409: '409 Conflict',
+    413: '413 Payload Too Large',
+    415: '415 Unsupported Media Type',
     429: '429 Too Many Requests',
     500: '500 Internal Server Error',
+    502: '502 Bad Gateway',
     503: '503 Service Unavailable',
 }
 
@@ -60,6 +72,82 @@ MAILBOX_MSGS_RE = re.compile(r'^/api/mailboxes/([^/]+)/messages$')
 MAILBOX_EXPORT_RE = re.compile(r'^/api/mailboxes/([^/]+)/export$')
 SAFE_FILENAME_RE = re.compile(r'[^A-Za-z0-9._-]+')
 LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
+DEFAULT_MAILBOX_URL = 'http://mailbox:8091'
+MAILBOX_TIMEOUT_S = 5
+MAX_INVITE_BODY = 4096
+ID_RE = re.compile(r'[A-Za-z0-9_-]{1,128}', re.ASCII)
+TOKEN_RE = re.compile(r'[A-Za-z0-9_-]+', re.ASCII)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would replay the Authorization header on a redirect; refuse instead."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+# No proxy env, no redirects: the bearer token only ever goes to the configured URL.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _read_mailbox_token(console_dir):
+    """console/mailbox.token, or None unless it is a regular 0600-or-tighter file holding one token."""
+    path = Path(console_dir) / 'mailbox.token'
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            return None
+        token = path.read_text(encoding='ascii').strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return token if TOKEN_RE.fullmatch(token) else None
+
+
+def _read_invite_body(env):
+    """{name, label?} with identifier values, or None. Anything else (admin included) is refused."""
+    try:
+        length = int(env.get('CONTENT_LENGTH') or 0)
+    except ValueError:
+        return None
+    ctype = (env.get('CONTENT_TYPE') or '').split(';', 1)[0].strip().lower()
+    if length <= 0 or length > MAX_INVITE_BODY or ctype != 'application/json':
+        return None
+    try:
+        data = json.loads(env['wsgi.input'].read(length).decode('utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or 'name' not in data or set(data) - {'name', 'label'}:
+        return None
+    if not all(isinstance(v, str) and ID_RE.fullmatch(v) for v in data.values()):
+        return None
+    return {k: data[k] for k in ('name', 'label') if k in data}
+
+
+def _post_invite(mailbox_url, token, body, timeout=MAILBOX_TIMEOUT_S):
+    """Returns (status, json_dict) from the mailbox, or (502, mailbox_unreachable). Never logs."""
+    req = urllib.request.Request(
+        mailbox_url.rstrip('/') + '/v1/invites',
+        data=json.dumps(body, separators=(',', ':')).encode('utf-8'),
+        method='POST',
+        headers={
+            'Authorization': 'Bearer ' + token,
+            'Idempotency-Key': secrets.token_urlsafe(16)[:128],
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+        },
+    )
+    try:
+        try:
+            with _OPENER.open(req, timeout=timeout) as resp:
+                status, raw = resp.status, resp.read()
+        except urllib.error.HTTPError as err:
+            status, raw = err.code, err.read()
+        payload = json.loads(raw.decode('utf-8'))
+    except (OSError, http.client.HTTPException, ValueError):
+        return 502, {'code': 'mailbox_unreachable'}
+    if status not in STATUS_TEXT or not isinstance(payload, dict):
+        return 502, {'code': 'mailbox_unreachable'}
+    return status, payload
 
 
 def _parse_bool(value, default=False):
@@ -123,7 +211,9 @@ def _read_config(config):
     build = cfg.get('build', env.get('A2A_BUILD', 'dev'))
     audit_level = cfg.get('audit_level', env.get('A2A_AUDIT_LEVEL', 'full'))
     dev = _parse_bool(cfg.get('dev', env.get('A2A_CONSOLE_DEV')), False)
+    mailbox_url = cfg.get('mailbox_url') or env.get('A2A_CONSOLE_MAILBOX_URL') or DEFAULT_MAILBOX_URL
     return {
+        'mailbox_url': mailbox_url,
         'defaults': _parse_defaults(defaults_raw),
         'origin': origin,
         'tailscale_logins': list(tailscale_logins) if tailscale_logins else [],
@@ -519,7 +609,36 @@ def application(*, state_dir, console_dir, config=None, logger=None):
                     extra_headers=[('Set-Cookie', auth.clear_cookie())],
                 )
 
-            # All /api/* routes require GET + Tailscale (if configured) + valid session cookie
+            # POST /api/invites: the only write route. Tailscale, cookie, origin, body, then token.
+            if path_info == '/api/invites':
+                route_name = 'invite'
+                if method != 'POST':
+                    status = 405
+                    return _respond_json(start_response, 405, {'code': 'method_not_allowed'})
+                if not _require_tailscale(env):
+                    status = 403
+                    return _respond_json(start_response, 403, {'code': 'forbidden'})
+                operator = _require_session(env)
+                if operator is None:
+                    status = 401
+                    return _respond_json(start_response, 401, {'code': 'unauthorized'})
+                op_label = operator.get('label', '')
+                if not auth.check_origin(env, _expected_origin(env, cfg['origin'])):
+                    status = 403
+                    return _respond_json(start_response, 403, {'code': 'forbidden'})
+                body = _read_invite_body(env)
+                if body is None:
+                    status = 400
+                    return _respond_json(start_response, 400, {'code': 'bad_request'})
+                token = _read_mailbox_token(console_path)
+                if token is None:
+                    status = 503
+                    return _respond_json(start_response, 503, {'code': 'invites_unavailable'})
+                # The 201 body holds a one-time invite code: returned, never logged.
+                status, payload = _post_invite(cfg['mailbox_url'], token, body)
+                return _respond_json(start_response, status, payload)
+
+            # All other /api/* routes require GET + Tailscale (if configured) + valid session cookie
             if path_info.startswith('/api/'):
                 route_name = 'api'
                 if method != 'GET':

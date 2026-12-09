@@ -1295,6 +1295,76 @@
     }
   }
 
+  // ---- Invite machine -------------------------------------------------------
+  // The result lives in #invite-result, which loadSessions never touches, so polls keep it.
+
+  async function copyField(button, input) {
+    input.select();
+    try {
+      await navigator.clipboard.writeText(input.value);
+      button.textContent = "[ COPIED ]";
+    } catch {
+      button.textContent = "[ SELECTED ]";
+    }
+  }
+
+  function showInviteResult(data) {
+    const frag = cloneTemplate("tpl-invite-result");
+    frag.querySelector(".invite-session").textContent = data.session || "";
+    const url = frag.querySelector(".invite-url");
+    const join = frag.querySelector(".invite-join");
+    url.value = data.url || "";
+    join.value = data.join || "";
+    setTimeEl(frag.querySelector(".invite-expires"), data.expires_at);
+    frag.querySelector(".invite-copy-url").addEventListener("click", function (ev) {
+      copyField(ev.currentTarget, url);
+    });
+    frag.querySelector(".invite-copy-join").addEventListener("click", function (ev) {
+      copyField(ev.currentTarget, join);
+    });
+    $("invite-result").replaceChildren(frag);
+  }
+
+  async function submitInvite(form) {
+    const errEl = $("invite-error");
+    const button = form.querySelector('button[type="submit"]');
+    errEl.hidden = true;
+    clearNode($("invite-result"));
+    const body = { name: $("invite-name").value.trim() };
+    const label = $("invite-label").value.trim();
+    if (label) {
+      body.label = label;
+    }
+    button.disabled = true;
+    try {
+      const resp = await fetch("/api/invites", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      });
+      let data = {};
+      try {
+        data = await resp.json();
+      } catch {
+        data = {};
+      }
+      if (resp.status !== 201) {
+        errEl.textContent = "Invite failed: " + (data.code || "HTTP " + resp.status);
+        errEl.hidden = false;
+        return;
+      }
+      showInviteResult(data);
+      form.reset();
+      loadSessions().catch(function () {});
+    } catch {
+      errEl.textContent = "Invite failed: network error";
+      errEl.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   // ---- Wire DOM events & boot -----------------------------------------------
 
   function wireEvents() {
@@ -1384,6 +1454,10 @@
     });
     $("activity-more").addEventListener("click", function () {
       loadActivity(true);
+    });
+    $("invite-form").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      submitInvite(ev.currentTarget);
     });
     $("search-form").addEventListener("submit", function (ev) {
       ev.preventDefault();

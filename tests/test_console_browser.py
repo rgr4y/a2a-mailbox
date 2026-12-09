@@ -10,6 +10,7 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 from a2a import audit, delivery, identity, registry
 from a2a.console import app as console_app, auth
+from test_console_http import INVITE_URL, StubMailbox
 
 try:
     from playwright.sync_api import sync_playwright
@@ -116,10 +117,16 @@ class ConsoleBrowserTest(unittest.TestCase):
         auth.issue_operator(self.console_dir, self.token_file, label='rob')
         self.token = self.token_file.read_text(encoding='ascii').strip()
 
+        self.stub = StubMailbox()
+        self.addCleanup(self.stub.close)
+        mailbox_token = self.console_dir / 'mailbox.token'
+        mailbox_token.write_text('mbtoken-' + 'z' * 40 + '\n', encoding='ascii')
+        os.chmod(mailbox_token, 0o600)
+
         wsgi = console_app.application(
             state_dir=self.state_dir,
             console_dir=self.console_dir,
-            config={'build': 'e2e-test'},
+            config={'build': 'e2e-test', 'mailbox_url': self.stub.url},
         )
         self.server = make_server('127.0.0.1', 0, wsgi, server_class=_ThreadingWSGIServer, handler_class=_QuietHandler)
         self.port = self.server.server_port
@@ -238,6 +245,54 @@ class ConsoleBrowserTest(unittest.TestCase):
 
         self.assertEqual(external_requests, [], f'Unexpected external requests: {external_requests}')
         self.assertEqual(console_errors, [], f'Console errors: {console_errors}')
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
+    def test_invite_form_shows_url_and_command(self):
+        launch_kwargs = {'headless': True}
+        if CHROME_PATH.exists():
+            launch_kwargs['executable_path'] = str(CHROME_PATH)
+        page_errors = []
+        with sync_playwright() as p:
+            browser = p.chromium.launch(**launch_kwargs)
+            context = browser.new_context(viewport={'width': 1280, 'height': 800})
+            context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=self.base_url)
+            page = context.new_page()
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            page.goto(self.base_url + '/', wait_until='domcontentloaded')
+            page.fill('#login-token', self.token)
+            page.click('#login-form button[type="submit"]')
+            page.wait_for_selector('#app-view:not([hidden])')
+            page.goto(f'{self.base_url}/#/sessions', wait_until='domcontentloaded')
+            page.wait_for_selector('#invite-form')
+
+            page.fill('#invite-name', 'laptop')
+            page.fill('#invite-label', 'codex')
+            page.click('#invite-form button[type="submit"]')
+            page.wait_for_selector('#invite-result .invite-url')
+            self.assertEqual(page.input_value('#invite-result .invite-url'), INVITE_URL)
+            self.assertEqual(page.input_value('#invite-result .invite-join'), f"join '{INVITE_URL}'")
+            self.assertEqual(self.stub.calls[0]['body'], {'name': 'laptop', 'label': 'codex'})
+
+            page.click('#invite-result .invite-copy-join')
+            self.assertEqual(page.evaluate('navigator.clipboard.readText()'), f"join '{INVITE_URL}'")
+            page.click('#invite-result .invite-copy-url')
+            self.assertEqual(page.evaluate('navigator.clipboard.readText()'), INVITE_URL)
+
+            # A poll re-render of the Sessions tab must not wipe the one-time URL.
+            page.click('#invite-title')
+            with page.expect_response(lambda r: r.url.endswith('/api/sessions')):
+                page.keyboard.press('r')
+            self.assertEqual(page.input_value('#invite-result .invite-url'), INVITE_URL)
+
+            # Errors show the mailbox code and clear the previous result.
+            self.stub.status, self.stub.payload = 409, {'code': 'conflict'}
+            self.assertEqual(page.input_value('#invite-name'), '')
+            page.fill('#invite-name', 'laptop')
+            page.click('#invite-form button[type="submit"]')
+            page.wait_for_selector('#invite-error:not([hidden])')
+            self.assertIn('conflict', page.text_content('#invite-error'))
+            self.assertEqual(page.locator('#invite-result .invite-url').count(), 0)
+            browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 
 

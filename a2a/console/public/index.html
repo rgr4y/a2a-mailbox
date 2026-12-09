@@ -108,6 +108,20 @@
 
     <section id="page-sessions" class="page" data-page="sessions" hidden>
       <h2>Sessions</h2>
+      <section class="invite" aria-labelledby="invite-title">
+        <h3 id="invite-title">Invite machine</h3>
+        <form id="invite-form" class="toolbar" autocomplete="off">
+          <label for="invite-name">Name</label>
+          <input id="invite-name" name="name" type="text" required maxlength="128"
+                 pattern="[A-Za-z0-9_\-]{1,128}" spellcheck="false" autocomplete="off">
+          <label for="invite-label">Label</label>
+          <input id="invite-label" name="label" type="text" maxlength="128"
+                 pattern="[A-Za-z0-9_\-]{1,128}" placeholder="optional" spellcheck="false" autocomplete="off">
+          <button type="submit" class="btn">[ INVITE ]</button>
+        </form>
+        <p id="invite-error" class="error" role="alert" hidden></p>
+        <div id="invite-result" aria-live="polite"></div>
+      </section>
       <table class="data">
         <thead><tr><th>Session</th><th>Status</th><th>Sticky mailbox</th><th>Last seen</th></tr></thead>
         <tbody id="sessions-list"></tbody>
@@ -264,6 +278,24 @@
 
 <template id="tpl-hostile-badge">
   <span class="hostile-badge" role="note"><span class="hostile-char"></span> <span class="hostile-label"></span></span>
+</template>
+
+<template id="tpl-invite-result">
+  <dl class="kv invite-out">
+    <dt>Session</dt><dd class="invite-session"></dd>
+    <dt>URL</dt>
+    <dd class="invite-field">
+      <input class="invite-url" type="text" readonly spellcheck="false" aria-label="Invite URL">
+      <button type="button" class="btn invite-copy invite-copy-url">[ COPY ]</button>
+    </dd>
+    <dt>Join</dt>
+    <dd class="invite-field">
+      <input class="invite-join" type="text" readonly spellcheck="false" aria-label="Join command">
+      <button type="button" class="btn invite-copy invite-copy-join">[ COPY ]</button>
+    </dd>
+    <dt>Expires</dt><dd><time class="invite-expires"></time></dd>
+  </dl>
+  <p class="toolbar-note">One-time code: shown once, not kept by the console.</p>
 </template>
 
 <template id="tpl-session-row">
