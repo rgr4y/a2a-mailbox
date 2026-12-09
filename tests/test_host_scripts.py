@@ -1,0 +1,124 @@
+from pathlib import Path
+import os
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+REPO = Path(__file__).resolve().parents[1]
+URL = 'https://mb.example:8444/#CODE123'
+# Stub docker: records argv (one line per call) and fakes ops/console behaviour.
+DOCKER = '''#!/bin/sh
+echo "$*" >> "$STUB_LOG"
+case "$*" in
+  *"a2a.console issue /console/operator.token"*) echo SECRET > console/operator.token; chmod 600 console/operator.token ;;
+  *"a2a.ops register"*) ;;
+  *"a2a.ops issue console /state/"*) all="$*"; f=state/${all##*/}; echo SECRET > "$f"; chmod 600 "$f" ;;
+  *"a2a.ops invite"*)
+    name=""; prev=""
+    for a in "$@"; do
+      [ "$prev" = "$STUB_LABEL" ] && name=$a
+      prev=$a
+    done
+    if grep -qx "$name" "$STUB_TAKEN" 2>/dev/null; then echo exists >&2; exit 3; fi
+    echo "$name" >> "$STUB_TAKEN"
+    echo "$STUB_URL"; echo "/a2a-mailbox:join $STUB_URL" ;;
+esac
+exit 0
+'''
+CURL = '#!/bin/sh\necho "${STUB_HTTP:-401}"\n'
+
+
+class HostScriptTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.bin = self.root / 'bin'
+        self.bin.mkdir()
+        self.work = self.root / 'work'
+        self.work.mkdir()
+        for name in ('init.sh', 'invite.sh'):
+            shutil.copy(REPO / name, self.work / name)
+        (self.work / 'state').mkdir()
+        for name, body in (('docker', DOCKER), ('curl', CURL)):
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755)
+        self.log = self.root / 'calls.log'
+        self.env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'STUB_LOG': str(self.log),
+                    'STUB_TAKEN': str(self.root / 'taken'), 'STUB_URL': URL,
+                    'USER': 'rob', 'A2A_INIT_WAIT': '2'}
+        self.env.pop('A2A_PUBLIC_ORIGIN', None)
+        self.env['STUB_LABEL'] = 'rob'
+
+    def run_script(self, name, *args, env=None):
+        return subprocess.run(['sh', str(self.work / name), *args], cwd=self.work, text=True,
+                              capture_output=True, env={**self.env, **(env or {})}, timeout=30)
+
+    def calls(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_init_first_run_writes_env_and_prints_block(self):
+        res = self.run_script('init.sh', 'https://mb.example:8444')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        env = (self.work / '.env').read_text()
+        self.assertIn('A2A_PUBLIC_ORIGIN=https://mb.example:8444\n', env)
+        self.assertIn('COMPOSE_PROFILES=console\n', env)
+        self.assertEqual(oct((self.work / 'console').stat().st_mode & 0o777), '0o700')
+        for name in ('operator.token', 'mailbox.token'):
+            self.assertEqual(oct((self.work / 'console' / name).stat().st_mode & 0o777), '0o600')
+        self.assertFalse((self.work / 'state' / 'console.mailbox.token').exists())
+        calls = self.calls()
+        self.assertIn('compose up -d --build', calls)
+        self.assertTrue(any('--profile console run --rm' in c and 'a2a.console issue /console/operator.token' in c for c in calls))
+        self.assertTrue(any('a2a.ops register' in c and 'console' in c for c in calls))
+        self.assertTrue(any('a2a.ops invite --admin rob master https://mb.example:8444' in c for c in calls))
+        self.assertEqual(res.stdout.splitlines(), [
+            'Invite (expires in 60 min, works once):', f'  {URL}',
+            'Paste into your main Claude session:', f'  /a2a-mailbox:join {URL}',
+            'No plugin yet? On that machine run:',
+            f"  curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '{URL}'",
+            'Console: https://mb.example:8445/  (token: ./console/operator.token)'])
+        self.assertNotIn('SECRET', res.stdout + res.stderr)
+
+    def test_init_requires_origin_first_time(self):
+        res = self.run_script('init.sh')
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('origin', res.stderr.lower())
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.work / '.env').exists())
+
+    def test_init_fails_when_api_never_comes_up(self):
+        res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_HTTP': '000', 'A2A_INIT_WAIT': '1'})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('did not answer', res.stderr)
+
+    def test_init_rerun_keeps_tokens_and_picks_new_name(self):
+        self.run_script('init.sh', 'https://mb.example:8444')
+        token = (self.work / 'console' / 'operator.token').read_text()
+        (self.work / 'console' / 'operator.token').write_text('KEEP\n')
+        (self.work / 'console' / 'operator.token').chmod(0o600)
+        self.log.write_text('')
+        res = self.run_script('init.sh')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual((self.work / 'console' / 'operator.token').read_text(), 'KEEP\n')
+        self.assertNotEqual(token, 'KEEP\n')
+        calls = self.calls()
+        self.assertFalse(any('a2a.console issue' in c or 'a2a.ops issue' in c or 'a2a.ops register' in c for c in calls))
+        invites = [c for c in calls if 'a2a.ops invite' in c]
+        self.assertEqual(len(invites), 2)
+        self.assertIn('invite --admin rob master ', invites[0])
+        self.assertIn('invite --admin rob master-2 https://mb.example:8444', invites[1])
+        self.assertIn('Invite (expires in 60 min', res.stdout)
+
+    def test_invite_prints_join_command(self):
+        (self.work / '.env').write_text('A2A_PUBLIC_ORIGIN=https://mb.example:8444\n')
+        self.env['STUB_LABEL'] = 'bob'
+        res = self.run_script('invite.sh', 'bob', 'laptop2')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines(), [URL, f'/a2a-mailbox:join {URL}'])
+        self.assertIn('a2a.ops invite bob laptop2 https://mb.example:8444', self.calls()[-1])
+
+
+if __name__ == '__main__':
+    unittest.main()

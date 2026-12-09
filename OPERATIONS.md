@@ -2,6 +2,14 @@
 
 `~/stacks/a2a-mailbox` is an independent Compose project. It publishes HTTP only on host loopback (`127.0.0.1:8091`). Remote clients use `https://mailbox.example.net:8444/v1`; Tailscale Serve terminates TLS and restricts access to the tailnet. Bearer authentication and mailbox participant grants apply even within the tailnet. No change to existing services, ports, or networks is required.
 
+## One-command setup
+
+```sh
+./init.sh https://mailbox.example.net:8444
+```
+
+Starts the mailbox and console, issues `console/operator.token` and `console/mailbox.token` (both `0600`), and prints an admin invite URL plus the `/a2a-mailbox:join` command for your main Claude session. Re-running keeps state and tokens and prints a new invite under `master-2`, `master-3`, ... Tailscale Serve is still yours to configure.
+
 ## Start and stop
 
 Run as `rob` on lenny:

@@ -57,3 +57,15 @@ class OpsTest(unittest.TestCase):
             with closing(registry.connect(store.path)) as db:
                 self.assertTrue(identity.is_admin(db, 'master'))
                 self.assertFalse(identity.is_admin(db, 'plain'))
+    def test_register_and_invite_conflict_exit_3_with_exists(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            ops.register(store, 'rob', 'dup')
+            for argv in (['register', 'rob', 'dup'], ['invite', 'rob', 'dup', 'https://x.example']):
+                err = io.StringIO()
+                with mock.patch.dict(os.environ, {'A2A_STATE': directory}), \
+                     mock.patch('sys.argv', ['ops'] + argv), mock.patch('sys.stderr', err), \
+                     self.assertRaises(SystemExit) as raised:
+                    ops.main()
+                self.assertEqual(raised.exception.code, 3)
+                self.assertEqual(err.getvalue().strip(), 'exists')

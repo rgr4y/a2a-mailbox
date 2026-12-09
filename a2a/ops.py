@@ -6,6 +6,8 @@ from contextlib import closing
 import os
 from pathlib import Path
 from secrets import token_bytes
+import sqlite3
+import sys
 from tempfile import NamedTemporaryFile
 from time import time_ns
 
@@ -74,6 +76,11 @@ def revoke_file(store, path):
         identity.revoke(db, token)
 
 
+def exists():
+    print('exists',file=sys.stderr)
+    return 3
+
+
 def root_path():
     return Path(os.environ.get('A2A_STATE', '/state'))
 
@@ -100,9 +107,15 @@ def main():
         return
     store = load(root)
     if cfg.action == 'register':
-        register(store,cfg.agent,cfg.session)
+        try:
+            register(store,cfg.agent,cfg.session)
+        except sqlite3.IntegrityError:
+            sys.exit(exists())
     elif cfg.action == 'invite':
-        url = invite(store,cfg.agent,cfg.session,cfg.origin,cfg.ttl_minutes,admin=cfg.admin)
+        try:
+            url = invite(store,cfg.agent,cfg.session,cfg.origin,cfg.ttl_minutes,admin=cfg.admin)
+        except sqlite3.IntegrityError:
+            sys.exit(exists())
         print(url)
         print(identity.join_command(url))
     elif cfg.action == 'allow':
