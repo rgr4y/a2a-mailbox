@@ -14,7 +14,9 @@ STUB = '''#!/bin/sh
 case "$1 $2" in
   "plugin install")
     dest="$CLAUDE_CONFIG_DIR/plugins/cache/a2a-local/a2a-mailbox/0.3.0"
-    mkdir -p "$dest" && cp -R "$STUB_PLUGIN/." "$dest/" ;;
+    mkdir -p "$dest" && cp -R "$STUB_PLUGIN/." "$dest/"
+    printf '{"version":2,"plugins":{"a2a-mailbox@a2a-local":[{"scope":"user","installPath":"%s","version":"0.3.0"}]}}' \\
+      "$dest" > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json" ;;
 esac
 exit 0
 '''
@@ -54,6 +56,14 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(token_file.stat().st_mode & 0o777,0o600)
             self.assertNotIn(token_file.read_text(),out)
             self.assertNotIn(code,out)
+
+    def test_install_ignores_stale_cache_bridge(self):
+        stale = self.home / 'claude/plugins/cache/other/a2a-mailbox/0.10.0'
+        stale.mkdir(parents=True)
+        (stale / 'bridge.py').write_text('import sys\nsys.exit(1)\n')
+        with mailbox_server() as (root, token, origin, audit):
+            done = self.run_install(f'{origin}/#{invite(root,"one")}')
+            self.assertEqual(done.returncode,0,done.stdout+done.stderr)
 
     def test_install_requires_claude(self):
         done = self.run_install('http://127.0.0.1:1/#x',path='/usr/bin:/bin')

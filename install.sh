@@ -28,8 +28,17 @@ say "installing plugin a2a-mailbox@a2a-local"
 command claude plugin install a2a-mailbox@a2a-local -y >/dev/null \
   || die "failed: claude plugin install"
 
-bridge=$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache" -path '*a2a-mailbox*/bridge.py' 2>/dev/null | sort | tail -1)
-[ -n "$bridge" ] || die "installed bridge.py not found under ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache"
+record="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+[ -f "$record" ] || die "install record not found: $record"
+bridge=$(python3 -c 'import json,sys
+try:
+    e=json.load(open(sys.argv[1]))["plugins"]["a2a-mailbox@a2a-local"]
+    e=[x for x in e if x.get("scope")=="user"] or e
+    print(e[0]["installPath"]+"/bridge.py")
+except Exception:
+    pass' "$record")
+[ -n "$bridge" ] || die "a2a-mailbox@a2a-local not found in $record"
+[ -f "$bridge" ] || die "bridge.py missing at $bridge"
 
 say "enrolling with $origin"
 set +e
