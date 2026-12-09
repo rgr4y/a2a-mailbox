@@ -7,6 +7,7 @@ from sqlite3 import Connection
 
 IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,128}', re.ASCII)
 AUTHORIZATION = re.compile(r'(?i:Bearer) ([A-Za-z0-9_-]{43})', re.ASCII)
+CODE = re.compile(r'[A-Za-z0-9_-]{43}', re.ASCII)
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +36,12 @@ def install_identity(db: Connection) -> None:
             PRIMARY KEY (owner_id, peer_id),
             CHECK (owner_id <> peer_id)
         );
+        CREATE TABLE IF NOT EXISTS invites (
+            digest BLOB PRIMARY KEY NOT NULL,
+            session_id TEXT NOT NULL REFERENCES logical_sessions(id),
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER
+        );
         COMMIT;
     ''')
 
@@ -55,6 +62,24 @@ def issue(db: Connection, session: str) -> str:
     db.execute('INSERT INTO credentials (digest, session_id) VALUES (?, ?)',
                (digest(token), session))
     return token
+
+
+def create_invite(db: Connection, session: str, expires_at: int) -> str:
+    code = token_urlsafe(32)
+    db.execute('INSERT INTO invites (digest, session_id, expires_at) VALUES (?, ?, ?)',
+               (digest(code), session, expires_at))
+    return code
+
+
+def redeem_invite(db: Connection, code: str, now: int) -> tuple[str, str] | None:
+    if CODE.fullmatch(code) is None:
+        return None
+    key = digest(code)
+    if db.execute('UPDATE invites SET used_at=? WHERE digest=? AND used_at IS NULL AND expires_at>?',
+                  (now, key, now)).rowcount != 1:
+        return None
+    session = db.execute('SELECT session_id FROM invites WHERE digest=?', (key,)).fetchone()[0]
+    return session, issue(db, session)
 
 
 def authenticate(db: Connection, authorization: str | None) -> Identity | None:

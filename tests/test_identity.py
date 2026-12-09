@@ -1,6 +1,6 @@
 import sqlite3
 import unittest
-from a2a.identity import Identity, install_identity, register, issue, authenticate, revoke, allow_peer, approved_peer
+from a2a.identity import Identity, install_identity, register, issue, authenticate, revoke, allow_peer, approved_peer, create_invite, redeem_invite
 
 class IdentityTest(unittest.TestCase):
     def setUp(self):
@@ -28,6 +28,20 @@ class IdentityTest(unittest.TestCase):
             issue(self.db, 'unregistered')
         with self.assertRaises(sqlite3.IntegrityError):
             register(self.db, Identity('agent_b','session_a'))
+
+    def test_invite_redeems_once(self):
+        code = create_invite(self.db, 'session_a', 2000)
+        session, token = redeem_invite(self.db, code, 1000)
+        self.assertEqual(session, 'session_a')
+        self.assertEqual(authenticate(self.db, f'Bearer {token}'), Identity('agent_a','session_a'))
+        self.assertIsNone(redeem_invite(self.db, code, 1000))
+        self.assertEqual(len(code), 43)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM invites WHERE digest=?', (code.encode(),)).fetchone()[0], 0)
+
+    def test_invite_expires_and_unknown_codes_fail(self):
+        self.assertIsNone(redeem_invite(self.db, create_invite(self.db, 'session_b', 1000), 1000))
+        self.assertIsNone(redeem_invite(self.db, 'x'*43, 0))
+        self.assertIsNone(redeem_invite(self.db, 'bad', 0))
 
     def test_peer_approval_is_explicit_directional_and_session_scoped(self):
         self.assertFalse(approved_peer(self.db, 'session_a', 'session_b'))
