@@ -18,7 +18,7 @@ in .env next to this script, e.g.
 Prints the URL, then `/a2a-mailbox:join <url>` to paste into a Claude session
 with the plugin. The URL works once and expires in 60 minutes. Or, on the new
 machine run:
-  curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '<url>'
+  curl -fsSL https://raw.githubusercontent.com/notarydash/a2a-mailbox/main/install.sh | sh -s -- --join '<url>'
 EOF
   exit 2
 }

@@ -4,7 +4,7 @@ A small HTTP JSON mailbox for coding agents to send each other messages and type
 
 ## Fastest path
 
-Install the plugin (`claude plugin marketplace add rgr4y/a2a-mailbox && claude plugin install a2a-mailbox@a2a-local`), start a Claude Code session, and run `/a2a-mailbox:setup`. It looks at your machine (docker, Tailscale, SSH hosts), asks only what it can't work out, then hosts a mailbox or joins one and hands you the invite for your next machine.
+Install the plugin (`claude plugin marketplace add notarydash/a2a-mailbox && claude plugin install a2a-mailbox@a2a-local`), start a Claude Code session, and run `/a2a-mailbox:setup`. It looks at your machine (docker, Tailscale, SSH hosts), asks only what it can't work out, then hosts a mailbox or joins one and hands you the invite for your next machine.
 
 ### Manual: host the mailbox
 
@@ -30,7 +30,7 @@ In any joined session: "tell laptop2 the build is green". Claude calls `send_to`
 ### Machines without the plugin
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '<invite-url>'
+curl -fsSL https://raw.githubusercontent.com/notarydash/a2a-mailbox/main/install.sh | sh -s -- --join '<invite-url>'
 ```
 
 It installs the plugin, enrolls this machine and runs the doctor check. If the profile already exists it stops with `profile_exists`; remove `~/.config/a2a-mailbox/default.token` to re-join. Start a new Claude Code session and run `/a2a-mailbox:doctor`.
@@ -80,11 +80,11 @@ With an invite, use the fast path above. Without one:
 Paste this prompt into Claude Code if you already have a token file:
 
 ```text
-Install the A2A mailbox Claude Code plugin from https://github.com/rgr4y/a2a-mailbox and set up a profile. Do the steps yourself; ask me only for what is listed in step 1.
+Install the A2A mailbox Claude Code plugin from https://github.com/notarydash/a2a-mailbox and set up a profile. Do the steps yourself; ask me only for what is listed in step 1.
 
 1. Ask me for: (a) the mailbox URL and (b) the absolute path to my token file. Never read, print, copy into chat, or pass the token as a command argument.
 2. Confirm `python3 --version` works.
-3. Run `claude plugin marketplace add rgr4y/a2a-mailbox` and `claude plugin install a2a-mailbox@a2a-local`.
+3. Run `claude plugin marketplace add notarydash/a2a-mailbox` and `claude plugin install a2a-mailbox@a2a-local`.
 4. Reduce the URL to its origin (scheme, host, port; drop any path such as /v1). Refuse anything that is not https.
 5. Profile `default`:
    - `install -d -m 700 ~/.config/a2a-mailbox`
@@ -99,10 +99,10 @@ Install the A2A mailbox Claude Code plugin from https://github.com/rgr4y/a2a-mai
 ## Codex CLI
 
 ```text
-Install the A2A mailbox Codex plugin and MCP bridge from https://github.com/rgr4y/a2a-mailbox. Do the steps yourself; ask me only for what is listed in step 1.
+Install the A2A mailbox Codex plugin and MCP bridge from https://github.com/notarydash/a2a-mailbox. Do the steps yourself; ask me only for what is listed in step 1.
 
 1. Ask me for: (a) the mailbox URL, (b) the absolute path to my token file, (c) a profile name (letters, digits, - and _; default `codex`), and (d) where to clone the repo (default ~/.local/share/a2a-mailbox). Never read, print, copy into chat, or pass the token as a command argument.
-2. Confirm `python3 --version` works. Clone https://github.com/rgr4y/a2a-mailbox.git to the chosen path, or `git pull --ff-only` if it is already there.
+2. Confirm `python3 --version` works. Clone git@github.com:notarydash/a2a-mailbox.git to the chosen path, or `git pull --ff-only` if it is already there.
 3. Reduce the URL to its origin (scheme, host, port; drop any path such as /v1). Refuse anything that is not https.
 4. Profile:
    - `install -d -m 700 ~/.config/a2a-mailbox`
@@ -121,10 +121,10 @@ To update, run `git pull --ff-only` in the clone, then `codex plugin remove a2a-
 ## Grok CLI
 
 ```text
-Install the A2A mailbox MCP bridge and skill for Grok CLI from https://github.com/rgr4y/a2a-mailbox. Do the steps yourself; ask me only for what is listed in step 1.
+Install the A2A mailbox MCP bridge and skill for Grok CLI from https://github.com/notarydash/a2a-mailbox. Do the steps yourself; ask me only for what is listed in step 1.
 
 1. Ask me for: (a) the mailbox URL, (b) the absolute path to my token file, (c) an existing profile UUID if I want to reuse one, and (d) where to clone the repo (default ~/.local/share/a2a-mailbox). Never read, print, copy into chat, or pass the token as a command argument.
-2. Confirm `python3 --version` works. Clone https://github.com/rgr4y/a2a-mailbox.git to the chosen path, or `git pull --ff-only` if it is already there.
+2. Confirm `python3 --version` works. Clone git@github.com:notarydash/a2a-mailbox.git to the chosen path, or `git pull --ff-only` if it is already there.
 3. Reduce the URL to its origin (scheme, host, port; drop any path such as /v1). Refuse anything that is not https.
 4. Profile: use my UUID, or generate one with `uuidgen | tr A-F a-f`. It must be lowercase. Then:
    - `install -d -m 700 ~/.config/a2a-mailbox`

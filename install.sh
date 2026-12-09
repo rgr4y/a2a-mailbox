@@ -21,8 +21,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' HUP INT TERM
 
-say "adding marketplace ${A2A_MARKETPLACE:-rgr4y/a2a-mailbox}"
-command claude plugin marketplace add "${A2A_MARKETPLACE:-rgr4y/a2a-mailbox}" >/dev/null </dev/null \
+say "adding marketplace ${A2A_MARKETPLACE:-notarydash/a2a-mailbox}"
+command claude plugin marketplace add "${A2A_MARKETPLACE:-notarydash/a2a-mailbox}" >/dev/null </dev/null \
   || die "failed: claude plugin marketplace add"
 
 say "installing plugin a2a-mailbox@a2a-local"

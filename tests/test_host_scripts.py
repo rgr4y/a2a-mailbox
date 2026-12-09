@@ -91,7 +91,7 @@ class HostScriptTest(unittest.TestCase):
             'Invite (expires in 60 min, works once):', f'  {URL}',
             'Paste into your main Claude session:', f'  /a2a-mailbox:join {URL}',
             'No plugin yet? On that machine run:',
-            f"  curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '{URL}'",
+            f"  curl -fsSL https://raw.githubusercontent.com/notarydash/a2a-mailbox/main/install.sh | sh -s -- --join '{URL}'",
             'Console: https://mb.example:8445/  (token: ./console/operator.token)'])
         self.assertNotIn('SECRET', res.stdout + res.stderr)
 

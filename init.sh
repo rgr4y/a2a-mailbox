@@ -187,6 +187,6 @@ Invite (expires in 60 min, works once):
 Paste into your main Claude session:
   $join
 No plugin yet? On that machine run:
-  curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '$url'
+  curl -fsSL https://raw.githubusercontent.com/notarydash/a2a-mailbox/main/install.sh | sh -s -- --join '$url'
 Console: $console_url  (token: ./console/operator.token)
 OUT
