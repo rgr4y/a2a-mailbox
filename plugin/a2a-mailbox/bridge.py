@@ -257,8 +257,8 @@ def only_default_profile():
 def discover(client, session, deadline):
     """Bind live temporary mailboxes naming this session's server identity as a participant.
 
-    The identity comes from GET /v1/session once and is cached in the state file, which is only
-    created once there is something to keep. The server lists a temporary mailbox only to its owner
+    The identity comes from GET /v1/session once and is cached in the state file, which hook()
+    has already created to record the session's start. The server lists a temporary mailbox only to its owner
     and participants, so one listed without the cached identity means the profile was re-joined:
     the cache is dropped and the next hook looks the identity up again. Sticky mailboxes are never
     bound here. SQLite lock waits stay within the deadline. State written before 'since' existed gets
@@ -311,6 +311,11 @@ def hook(event):
             client = Client(session.profile)
         except Problem:
             continue
+        if 'since' not in meta(session):
+            try:  # the session's start, even if the server can't be reached for discovery now
+                state(session,timeout=max(0.05,start+0.5-monotonic())).close()
+            except (sqlite3.Error,OSError):
+                pass
         try:
             discover(client,session,min(deadline,start+1))  # leaves the doorbell about 1 s
         except (Problem,sqlite3.Error,ValueError,TypeError,AttributeError,KeyError,OSError):

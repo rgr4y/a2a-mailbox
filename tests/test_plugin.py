@@ -552,7 +552,10 @@ class PluginTest(unittest.TestCase):
             self.tool(root,'send',me,mailbox=box['id'],key='s',text='hello')
             self.assertIn('A mailbox message is waiting',self.ring(self.enroll_env(root),me))
             self.assertEqual(self.ring(self.enroll_env(root),fresh),'')
-            self.assertFalse((root / 'state/profiles/default' / f'{fresh}.sqlite').exists())
+            with closing(sqlite3.connect(root / 'state/profiles/default' / f'{fresh}.sqlite')) as db:
+                # discovery failed, yet the session's start is known, so mail after it will ring later
+                self.assertEqual([k for k, in db.execute('SELECT key FROM meta')],['since'])
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM bindings').fetchone(),(0,))
 
     def test_hook_list_failure_still_rings_bound_mailbox(self):
         refused = []
