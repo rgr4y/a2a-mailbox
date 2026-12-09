@@ -8,7 +8,7 @@ usage() {
   cat >&2 <<'USAGE'
 usage: ./init.sh [ORIGIN] [NAME]
 
-  ORIGIN  public https origin of the mailbox, e.g. https://mailbox.example.net:8444
+  ORIGIN  public https:// origin of the mailbox (http is rejected), e.g. https://mailbox.example.net:8444
           Required the first time (saved to .env as A2A_PUBLIC_ORIGIN).
   NAME    session name for your main Claude session (default: master; if taken,
           master-2, master-3, ...)
@@ -40,8 +40,8 @@ name=${2:-master}
 [ -n "$origin" ] || { echo "init.sh: first run needs the public origin" >&2; usage; }
 origin=${origin%/}
 case $origin in
-  http://?*|https://?*) ;;
-  *) echo "init.sh: ORIGIN must start with http:// or https:// (got: $origin)" >&2; usage ;;
+  https://?*) ;;
+  *) echo "init.sh: ORIGIN must start with https:// (the bridge rejects http; got: $origin)" >&2; usage ;;
 esac
 label=${USER:-$(id -un)}
 

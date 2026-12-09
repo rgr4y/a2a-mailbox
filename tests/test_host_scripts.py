@@ -96,6 +96,13 @@ class HostScriptTest(unittest.TestCase):
         self.assertIn('http', res.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_init_rejects_http_origin(self):
+        res = self.run_script('init.sh', 'http://mb.example:8444')
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('https://', res.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.work / '.env').exists())
+
     def test_init_fails_when_api_never_comes_up(self):
         res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_HTTP': '000', 'A2A_INIT_WAIT': '1'})
         self.assertNotEqual(res.returncode, 0)

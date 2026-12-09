@@ -56,7 +56,7 @@ From the shell, in the Compose project directory (the origin comes from `A2A_PUB
 Environment for the mailbox service unless noted. Put them in `.env`; Compose reads it.
 
 - `A2A_PUBLIC_ORIGIN`: public https origin used to build invite URLs. Set by `init.sh`; `invite.sh` reads it from the environment or `.env`.
-- `A2A_REQUIRE_GRANTS=1`: require `ops allow` grants before a session can invite another to a temporary mailbox (`403 unapproved_peer` otherwise). Unset, the default trusts every enrolled session; the invite is the gate. Use it for servers shared with untrusted parties. Read by `a2a.ops.load`, so it applies to the service and to `ops` commands. Compose does not forward it to the mailbox service today; add `A2A_REQUIRE_GRANTS: "${A2A_REQUIRE_GRANTS:-}"` under the mailbox `environment:` in `compose.yaml` before relying on it.
+- `A2A_REQUIRE_GRANTS=1`: require `ops allow` grants before a session can invite another to a temporary mailbox (`403 unapproved_peer` otherwise). Unset, the default trusts every enrolled session; the invite is the gate. Use it for servers shared with untrusted parties. Read by `a2a.ops.load`, so it applies to the service and to `ops` commands. Compose forwards it from `.env` to the mailbox service; restart with `docker compose up -d` after changing it.
 - `A2A_CONSOLE_MAILBOX_URL`: console service. Mailbox API for the invite form (default `http://mailbox:8091`; Compose sets it).
 
 ## Persistence and verification
