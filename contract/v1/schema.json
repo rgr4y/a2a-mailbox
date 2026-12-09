@@ -270,6 +270,26 @@
       ],
       "additionalProperties": false
     },
+    "Session": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "agent": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "admin": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "agent",
+        "admin"
+      ],
+      "additionalProperties": false
+    },
     "InviteRequest": {
       "type": "object",
       "properties": {

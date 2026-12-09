@@ -179,6 +179,14 @@
           }
         ]
       }
+    ],
+    [
+      "Session",
+      {
+        "session": "session_a",
+        "agent": "rob",
+        "admin": true
+      }
     ]
   ],
   "errors": [
@@ -356,6 +364,21 @@
             "session": "x"
           }
         ]
+      }
+    ],
+    [
+      "Session",
+      {
+        "session": "session_a",
+        "agent": "rob"
+      }
+    ],
+    [
+      "Session",
+      {
+        "session": "session_a",
+        "agent": "rob",
+        "admin": "yes"
       }
     ]
   ]

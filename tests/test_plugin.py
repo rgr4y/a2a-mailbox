@@ -233,6 +233,7 @@ class PluginTest(unittest.TestCase):
             self.assertIn(result['url'],result['join'])
             self.assertIsInstance(result['expires_at'],int)
             self.assertEqual(self.tool(root,'invite',name='newbie',key='k2')[0],{'ok':False,'code':'conflict'})
+            self.assertIs(self.tool(root,'doctor')[0]['admin'],True)
             self.assertEqual(self.tool(root,'invite',name='x',key='k3',admin='yes')[0]['code'],'invalid_arguments')
 
     def test_invite_tool_forbidden_for_non_admin(self):
@@ -459,7 +460,7 @@ class PluginTest(unittest.TestCase):
             self.assertEqual(hook(first),'')
             self.assertEqual([a['action'] for a in audit],['session','list'])  # default profile configured: discovery only
             self.assertEqual(call(first,'doctor'),{'ok':True,'configured':True,'authenticated':True,'reachable':True,
-                                                   'session':'test','label':'tester','profile':'default','origin':origin})
+                                                   'session':'test','label':'tester','admin':False,'profile':'default','origin':origin})
             box = call(first,'open_sticky',key='open')['id']
             self.assertEqual(call(first,'bound')['mailboxes'],[box])
             self.assertEqual(call(second,'bound')['mailboxes'],[])

@@ -9,7 +9,7 @@ Skills:
 - `/a2a-mailbox:setup`: host a mailbox or join one, end to end.
 - `/a2a-mailbox:join <url>`: enroll this machine from an invite URL.
 - `/a2a-mailbox:invite <name> [label]`: one-time invite for a new machine (admin session only).
-- `/a2a-mailbox:doctor`: read-only connection check; shows session, label, profile and origin.
+- `/a2a-mailbox:doctor`: read-only connection check; shows session, label, admin, profile and origin.
 - `mailbox`: how to read, send and talk to peers.
 
 MCP tools: `join`, `invite`, `peers`, `send_to`, `doctor`, `bound`, `open_sticky`, `create_temporary`, `list_mailboxes`, `bind`, `read`, `confirm_read`, `send`, `ack`, `close`.

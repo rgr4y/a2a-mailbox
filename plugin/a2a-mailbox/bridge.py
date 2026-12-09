@@ -437,7 +437,7 @@ def invoke(name, args, agent_session_id=None):
                 raise
             me = {}  # server predates /v1/session
         return {'ok':True,'configured':True,'authenticated':True,'reachable':True,'session':me.get('session'),
-                'label':me.get('agent'),'profile':session.profile,'origin':client.origin}
+                'label':me.get('agent'),'admin':me.get('admin'),'profile':session.profile,'origin':client.origin}
     if name == 'list_mailboxes':
         return client.call('GET',after=args.get('after'))
     if name == 'open_sticky':

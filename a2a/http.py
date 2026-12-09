@@ -226,7 +226,7 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
                         elif schema is not None and action != 'invite':
                             existed = replay_exists(db,actor,action,target,message,args['key'])
                         if action == 'session':
-                            status, result = 200, {'session':caller.session,'agent':caller.agent}
+                            status, result = 200, {'session':caller.session,'agent':caller.agent,'admin':identity.is_admin(db,actor)}
                         elif action == 'peers':
                             status, result = 200, {'items':[{'session':s,'agent':a} for s,a in identity.list_peers(db,actor)]}
                         elif action == 'invite':

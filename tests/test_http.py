@@ -104,7 +104,9 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.request('POST','/mailboxes',key='k2',body={'type':'temporary','participants':['b']})[0],201)
 
     def test_session_reports_caller_identity(self):
-        self.assertEqual(self.request('GET','/session','b'),(200,{'session':'b','agent':'b'}))
+        self.assertEqual(self.request('GET','/session','b'),(200,{'session':'b','agent':'b','admin':False}))
+        self.make_admin('b')
+        self.assertEqual(self.request('GET','/session','b'),(200,{'session':'b','agent':'b','admin':True}))
         self.assertEqual(self.request('GET','/session',None),(401,{'code':'unauthenticated'}))
         self.assertEqual(self.audit[-2],{'actor':'b','action':'session','target':None,'outcome':'200'})
 
@@ -176,7 +178,7 @@ class HttpTest(unittest.TestCase):
         status, enrolled = self.enroll({'code':out['url'].split('#',1)[1]})
         self.assertEqual(status,200)
         self.token['laptop2'] = enrolled['token']
-        self.assertEqual(self.request('GET','/session','laptop2'),(200,{'session':'laptop2','agent':'a'}))
+        self.assertEqual(self.request('GET','/session','laptop2'),(200,{'session':'laptop2','agent':'a','admin':False}))
         status, out = self.request('POST','/invites',key='i2',body={'name':'boss2','label':'rob','admin':True})
         self.assertEqual(status,201)
         with closing(registry.connect(self.store.path)) as db:
