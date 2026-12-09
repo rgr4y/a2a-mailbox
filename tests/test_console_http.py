@@ -469,6 +469,8 @@ class ConsoleInviteTest(ConsoleBase):
         for secret in (self.mailbox_token, INVITE_URL, 'invitecode-SECRET', first['key']):
             self.assertNotIn(secret, logs)
         self.assertIn('"route":"invite"', logs)
+        invites = [json.loads(line) for line in logs.splitlines() if '"route":"invite"' in line]
+        self.assertTrue(invites and all(e['operator'] == 'rob' for e in invites), invites)  # who invited, no secrets
 
     def test_invite_mailbox_auth_failure_is_invites_unavailable(self):
         # A revoked or non-admin console token is a setup problem, not the operator's: 503 like a missing token.
