@@ -82,6 +82,28 @@ def revoke_file(store, path):
         identity.revoke(db, token)
 
 
+def prune_session(store, session):
+    """Delete a dead session and everything that references it: 'pruned', 'unknown' or 'active'."""
+    with closing(registry.connect(store.path)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute('SELECT 1 FROM logical_sessions WHERE id=?', (session,)).fetchone() is None:
+            return 'unknown'
+        if not delivery.is_dead(db, session):
+            return 'active'
+        delivery.delete_session(db, session)
+        return 'pruned'
+
+
+def prune_dead(store):
+    """Delete every session with no unrevoked credential, pending invites included; returns their IDs."""
+    with closing(registry.connect(store.path)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        pruned = delivery.dead_sessions(db)
+        for session in pruned:
+            delivery.delete_session(db, session)
+        return pruned
+
+
 def exists():
     print('exists',file=sys.stderr)
     return 3
@@ -96,7 +118,8 @@ def main():
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('init')
     for action, fields in (('register',('agent','session')),('allow',('owner','peer')),
-                           ('issue',('session','file')),('revoke',('file',)),('admin',('session',))):
+                           ('issue',('session','file')),('revoke',('file',)),('admin',('session',)),
+                           ('prune-session',('session',)),('prune-dead',())):
         command = commands.add_parser(action)
         for field in fields:
             command.add_argument(field,type=Path if field=='file' else str)
@@ -130,6 +153,17 @@ def main():
             print('unknown',file=sys.stderr)
             sys.exit(4)
         print(f'admin {cfg.session}')
+    elif cfg.action == 'prune-session':
+        outcome = prune_session(store,cfg.session)
+        if outcome != 'pruned':
+            print(outcome,file=sys.stderr)
+            sys.exit(4 if outcome == 'unknown' else 5)
+        print(f'pruned {cfg.session}')
+    elif cfg.action == 'prune-dead':
+        pruned = prune_dead(store)
+        for session in pruned:
+            print(f'pruned {session}')
+        print(f'{len(pruned)} pruned')
     elif cfg.action == 'allow':
         allow(store,cfg.owner,cfg.peer)
     elif cfg.action == 'issue':

@@ -100,3 +100,41 @@ class OpsTest(unittest.TestCase):
             self.assertEqual((raised.exception.code, err.getvalue().strip()), (4, 'unknown'))
             with closing(registry.connect(store.path)) as db:
                 self.assertIsNone(db.execute("SELECT 1 FROM logical_sessions WHERE id='ghost'").fetchone())
+
+    def run_ops(self, directory, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with mock.patch.dict(os.environ, {'A2A_STATE': directory}), mock.patch('sys.argv', ['ops', *argv]), \
+             redirect_stdout(out), mock.patch('sys.stderr', err):
+            try:
+                ops.main()
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue().strip()
+
+    def test_prune_session_only_deletes_dead_sessions(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            for s in ('dead', 'live'):
+                ops.register(store, 'rob', s)
+            with closing(registry.connect(store.path)) as db, db:
+                identity.revoke(db, identity.issue(db, 'dead'))
+                identity.issue(db, 'live')
+            self.assertEqual(self.run_ops(directory, 'prune-session', 'live'), (5, '', 'active'))
+            self.assertEqual(self.run_ops(directory, 'prune-session', 'ghost'), (4, '', 'unknown'))
+            self.assertEqual(self.run_ops(directory, 'prune-session', 'dead'), (0, 'pruned dead\n', ''))
+            self.assertEqual(self.run_ops(directory, 'prune-session', 'dead'), (4, '', 'unknown'))
+            with closing(registry.connect(store.path)) as db:
+                self.assertEqual([r[0] for r in db.execute('SELECT id FROM logical_sessions')], ['live'])
+
+    def test_prune_dead_deletes_every_dead_session(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            for s in ('a', 'b', 'live'):
+                ops.register(store, 'rob', s)
+            with closing(registry.connect(store.path)) as db, db:
+                identity.issue(db, 'live')
+            self.assertEqual(self.run_ops(directory, 'prune-dead'), (0, 'pruned a\npruned b\n2 pruned\n', ''))
+            self.assertEqual(self.run_ops(directory, 'prune-dead'), (0, '0 pruned\n', ''))
+            with closing(registry.connect(store.path)) as db:
+                self.assertEqual([r[0] for r in db.execute('SELECT id FROM logical_sessions')], ['live'])
