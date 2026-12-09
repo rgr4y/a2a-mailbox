@@ -82,23 +82,26 @@ def revoke_file(store, path):
         identity.revoke(db, token)
 
 
-def prune_session(store, session):
-    """Delete a dead session and everything that references it: 'pruned', 'unknown' or 'active'."""
+def prune_session(store, session, now_ms=None):
+    """Delete a dead session and everything that references it: 'pruned', 'unknown' or 'active'
+    (an unrevoked credential or a pending invite)."""
+    now_ms = time_ns()//1_000_000 if now_ms is None else now_ms
     with closing(registry.connect(store.path)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         if db.execute('SELECT 1 FROM logical_sessions WHERE id=?', (session,)).fetchone() is None:
             return 'unknown'
-        if not delivery.is_dead(db, session):
+        if not delivery.is_dead(db, session, now_ms):
             return 'active'
         delivery.delete_session(db, session)
         return 'pruned'
 
 
-def prune_dead(store):
-    """Delete every session with no unrevoked credential, pending invites included; returns their IDs."""
+def prune_dead(store, now_ms=None):
+    """Delete every session with no unrevoked credential and no pending invite; returns their IDs."""
+    now_ms = time_ns()//1_000_000 if now_ms is None else now_ms
     with closing(registry.connect(store.path)) as db, db:
         db.execute('BEGIN IMMEDIATE')
-        pruned = delivery.dead_sessions(db)
+        pruned = delivery.dead_sessions(db, now_ms)
         for session in pruned:
             delivery.delete_session(db, session)
         return pruned

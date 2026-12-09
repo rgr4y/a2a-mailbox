@@ -201,19 +201,21 @@ class Store:
 
 
 # ---- Session pruning (admin) -------------------------------------------------------------------
-# A session is dead once it holds no unrevoked credential. A session that has only a pending
-# invite is dead too: it has never enrolled.
+# A session is dead once it holds no unrevoked credential and no pending invite (unused and
+# unexpired at :now). A just-invited session is alive; one whose invite lapsed unused is dead.
 
-DEAD = 'NOT EXISTS (SELECT 1 FROM credentials c WHERE c.session_id = s.id AND c.revoked = 0)'
-
-
-def is_dead(db, session):
-    return db.execute(f'SELECT 1 FROM logical_sessions s WHERE s.id=? AND {DEAD}', (session,)).fetchone() is not None
+DEAD = '''NOT EXISTS (SELECT 1 FROM credentials c WHERE c.session_id = s.id AND c.revoked = 0)
+    AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.session_id = s.id AND i.used_at IS NULL AND i.expires_at > :now)'''
 
 
-def dead_sessions(db, exclude=None):
-    return [r[0] for r in db.execute(f'SELECT s.id FROM logical_sessions s WHERE {DEAD} AND s.id IS NOT ? ORDER BY s.id',
-                                     (exclude,))]
+def is_dead(db, session, now):
+    return db.execute(f'SELECT 1 FROM logical_sessions s WHERE s.id=:id AND {DEAD}',
+                      {'id': session, 'now': now}).fetchone() is not None
+
+
+def dead_sessions(db, now, exclude=None):
+    return [r[0] for r in db.execute(f'SELECT s.id FROM logical_sessions s WHERE {DEAD} AND s.id IS NOT :ex ORDER BY s.id',
+                                     {'now': now, 'ex': exclude})]
 
 
 def delete_session(db, session):

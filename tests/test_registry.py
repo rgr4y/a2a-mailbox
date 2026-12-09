@@ -123,14 +123,19 @@ class PruneSessionTest(unittest.TestCase):
     def test_dead_sessions(self):
         from a2a.identity import create_invite, issue, revoke
         with self.db:
-            for s in ('live', 'revoked', 'never', 'pending', 'mixed'):
+            for s in ('live', 'revoked', 'never', 'pending', 'expired', 'redeemed', 'mixed'):
                 register(self.db, Identity(s, s))
             issue(self.db, 'live')
             revoke(self.db, issue(self.db, 'revoked'))
-            create_invite(self.db, 'pending', 10**12)
+            create_invite(self.db, 'pending', 2000)  # unused and unexpired at now=1000: not dead
+            create_invite(self.db, 'expired', 1000)  # expires_at <= now: dead
+            create_invite(self.db, 'redeemed', 2000)
+            self.db.execute("UPDATE invites SET used_at=500 WHERE session_id='redeemed'")
             issue(self.db, 'mixed')
             revoke(self.db, issue(self.db, 'mixed'))
-        self.assertEqual(self.delivery.dead_sessions(self.db), ['never', 'pending', 'revoked'])
-        self.assertEqual(self.delivery.dead_sessions(self.db, exclude='never'), ['pending', 'revoked'])
-        self.assertTrue(self.delivery.is_dead(self.db, 'revoked'))
-        self.assertFalse(self.delivery.is_dead(self.db, 'mixed'))
+        self.assertEqual(self.delivery.dead_sessions(self.db, 1000), ['expired', 'never', 'redeemed', 'revoked'])
+        self.assertEqual(self.delivery.dead_sessions(self.db, 1000, exclude='never'), ['expired', 'redeemed', 'revoked'])
+        self.assertEqual(self.delivery.dead_sessions(self.db, 2000), ['expired', 'never', 'pending', 'redeemed', 'revoked'])
+        self.assertTrue(self.delivery.is_dead(self.db, 'revoked', 1000))
+        self.assertFalse(self.delivery.is_dead(self.db, 'pending', 1000))
+        self.assertFalse(self.delivery.is_dead(self.db, 'mixed', 1000))

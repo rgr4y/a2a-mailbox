@@ -279,21 +279,24 @@ class HttpTest(unittest.TestCase):
             out = client.getresponse()
             return out.status, dict(out.getheaders()), out.read()
 
-    def add_session(self, name, *, credential='revoked', invite=False):
-        """credential: 'active', 'revoked' or None."""
+    def add_session(self, name, *, credential='revoked', invite=None):
+        """credential: 'active', 'revoked' or None; invite: its expires_at (the test clock is 1000)."""
         with closing(registry.connect(self.store.path)) as db, db:
             identity.register(db,identity.Identity(name,name))
             if credential == 'active':
                 self.token[name] = identity.issue(db,name)
             elif credential == 'revoked':
                 identity.revoke(db,identity.issue(db,name))
-            if invite:
-                identity.create_invite(db,name,10**12)
+            if invite is not None:
+                identity.create_invite(db,name,invite)
 
     def test_prune_session_deletes_only_dead_sessions_and_is_admin_only(self):
         self.make_admin()
         self.add_session('dead')
+        self.add_session('invited',credential=None,invite=2000)
         self.assertEqual(self.request('DELETE','/sessions/dead','b'),(403,{'code':'forbidden'}))
+        # An unused, unexpired invite keeps a session alive.
+        self.assertEqual(self.request('DELETE','/sessions/invited'),(409,{'code':'session_active'}))
         self.assertEqual(self.request('DELETE','/sessions/dead',None),(401,{'code':'unauthenticated'}))
         self.assertEqual(self.request('DELETE','/sessions/a'),(400,{'code':'invalid_request'}))
         self.assertEqual(self.request('DELETE','/sessions/b'),(409,{'code':'session_active'}))
@@ -306,20 +309,20 @@ class HttpTest(unittest.TestCase):
         self.assertNotIn('dead',self.sessions())
         self.assertEqual(self.audit[-1],{'actor':'a','action':'prune_session','target':'dead','outcome':'204'})
         self.assertEqual(self.request('DELETE','/sessions/dead'),(404,{'code':'not_found'}))
-        self.assertEqual(self.sessions(),['a','b','c'])
+        self.assertEqual(self.sessions(),['a','b','c','invited'])
 
     def test_bulk_prune_skips_active_sessions_and_caller(self):
         self.make_admin()
         self.add_session('dead1')
         self.add_session('dead2')
-        # Pinned: a session with only a pending invite has no credential, so it counts as dead.
-        self.add_session('pending',credential=None,invite=True)
+        self.add_session('pending',credential=None,invite=2000)  # unused, unexpired: kept
+        self.add_session('stale',credential=None,invite=1000)  # expired at the clock's 1000: dead
         self.add_session('live',credential='active')
         self.assertEqual(self.request('POST','/sessions/prune','b',body={}),(403,{'code':'forbidden'}))
         self.assertEqual(self.request('POST','/sessions/prune',body={'x':1}),(400,{'code':'invalid_request'}))
         self.assertEqual(self.request('POST','/sessions/prune',body={}),
-                         (200,{'pruned':['dead1','dead2','pending']}))
-        self.assertEqual(self.sessions(),['a','b','c','live'])
+                         (200,{'pruned':['dead1','dead2','stale']}))
+        self.assertEqual(self.sessions(),['a','b','c','live','pending'])
         self.assertEqual(self.audit[-1],{'actor':'a','action':'prune_sessions','target':None,'outcome':'200'})
         # No Idempotency-Key needed; a repeat prunes nothing more.
         self.assertEqual(self.request('POST','/sessions/prune'),(200,{'pruned':[]}))

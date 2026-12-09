@@ -11,6 +11,7 @@ import os
 import re
 from time import sleep
 
+from ..delivery import DEAD as DEAD_SQL  # one definition of a dead session
 from .db import ConsoleBusyError, open_readonly
 
 PAGE = 50
@@ -320,8 +321,13 @@ def list_sessions(db, now, settings, audit=None, *, after=None, limit=PAGE):
         seen = [t for t in (s['last_activity_at'], (s['requests'] or {}).get('last_seen')) if t is not None]
         s['last_seen_at'] = max(seen) if seen else None
     # Across every page, so the UI's PRUNE ALL DEAD confirm names what the mailbox will delete.
-    dead = [r[0] for r in db.query('dead_sessions', '''SELECT s.id FROM logical_sessions s WHERE NOT EXISTS
-        (SELECT 1 FROM credentials c WHERE c.session_id = s.id AND c.revoked = 0) ORDER BY s.id''')]
+    # Same rule as delivery.DEAD: no unrevoked credential and no unused, unexpired invite.
+    dead = [r[0] for r in db.query('dead_sessions', f'SELECT s.id FROM logical_sessions s WHERE {DEAD_SQL} ORDER BY s.id',
+                                   {'now': now})]
+    invited = {r[0] for r in db.query('pending_invites', '''SELECT DISTINCT session_id FROM invites
+        WHERE used_at IS NULL AND expires_at > :now''', {'now': now})}
+    for s in sessions:
+        s['pending_invite'] = s['id'] in invited
     return {'items': sessions, 'next_cursor': encode_cursor(id=sessions[-1]['id']) if more else None,
             'audit_available': audit is not None, 'window': settings.activity_window,
             'dead': {'count': len(dead), 'ids': dead[:DEAD_SHOWN]}}

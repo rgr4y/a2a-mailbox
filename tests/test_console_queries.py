@@ -198,6 +198,15 @@ class DerivedFiguresTest(ConsoleFixture):
         # Dead (no unrevoked credential) counts every session, not just the page shown.
         self.assertEqual(result['dead'], {'count': 2, 'ids': ['c', 'd']})
         self.assertEqual(first_page['dead'], result['dead'])
+        self.assertFalse(items['c']['pending_invite'])
+        # An unused, unexpired invite keeps a session out of the dead list; an expired one does not.
+        with closing(self.mail.db()) as w, w:
+            identity.create_invite(w, 'c', NOW + 1)
+            identity.create_invite(w, 'd', NOW)
+        with self.read() as db:
+            again = queries.list_sessions(db, NOW, SETTINGS)
+        self.assertEqual(again['dead'], {'count': 1, 'ids': ['d']})
+        self.assertEqual({s['id']: s['pending_invite'] for s in again['items']}['c'], True)
         a, b, c = items['a'], items['b'], items['c']
         self.assertEqual((a['active_credentials'], a['revoked_credentials']), (1, 0))
         self.assertEqual((b['active_credentials'], b['revoked_credentials']), (1, 1))

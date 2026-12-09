@@ -931,7 +931,8 @@
       const statusCell = frag.querySelector(".session-status");
       statusCell.dataset.state = sessionState(s);
       statusCell.textContent =
-        "creds:" + s.active_credentials + " boxes:" + s.live_mailboxes + " sent:" + s.messages_sent;
+        "creds:" + s.active_credentials + " boxes:" + s.live_mailboxes + " sent:" + s.messages_sent +
+        (s.pending_invite ? " invite:pending" : "");
       const stickyCell = frag.querySelector(".session-created");
       if (s.sticky_mailbox) {
         stickyCell.appendChild(mailboxLink(s.sticky_mailbox));
@@ -940,7 +941,8 @@
       }
       setTimeEl(frag.querySelector(".session-seen"), s.last_seen_at);
       const prune = frag.querySelector(".session-prune");
-      prune.hidden = s.active_credentials !== 0;
+      // Same rule as the mailbox: no active credential and no pending invite.
+      prune.hidden = s.active_credentials !== 0 || Boolean(s.pending_invite);
       prune.addEventListener("click", function () {
         openPrune({ id: s.id });
       });
@@ -948,7 +950,7 @@
     });
     state.dead = sessData.dead || { count: 0, ids: [] };
     $("prune-dead").disabled = state.dead.count === 0;
-    $("prune-dead-note").textContent = state.dead.count + " dead (no active credential)";
+    $("prune-dead-note").textContent = state.dead.count + " dead (no active credential or pending invite)";
 
     const gHead = $("grants-head");
     const gBody = $("grants-list");

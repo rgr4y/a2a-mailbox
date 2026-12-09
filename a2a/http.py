@@ -163,19 +163,19 @@ def mint_invite(db, caller, key, body, now, origin):
     return 201, {'session':name,'url':url,'join':identity.join_command(url),'expires_at':expires_at}
 
 
-def prune_session(db, caller, session):
+def prune_session(db, caller, session, now):
     if session == caller:
         raise invalid('self')
     if db.execute('SELECT 1 FROM logical_sessions WHERE id=?',(session,)).fetchone() is None:
         raise delivery.missing()
-    if not delivery.is_dead(db,session):
+    if not delivery.is_dead(db,session,now):  # live credential or pending invite
         raise delivery.Error(409,'session_active')
     delivery.delete_session(db,session)
     return 204, {}
 
 
-def prune_dead(db, caller):
-    pruned = delivery.dead_sessions(db,exclude=caller)
+def prune_dead(db, caller, now):
+    pruned = delivery.dead_sessions(db,now,exclude=caller)
     for session in pruned:
         delivery.delete_session(db,session)
     return 200, {'pruned':pruned}
@@ -262,9 +262,9 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
                             status, result = mint_invite(db,caller,args['key'],args['body'],now,origin)
                             target = result['session']
                         elif action == 'prune_session':
-                            status, result = prune_session(db,actor,target)
+                            status, result = prune_session(db,actor,target,now)
                         elif action == 'prune_sessions':
-                            status, result = prune_dead(db,actor)
+                            status, result = prune_dead(db,actor,now)
                         else:
                             status, result = store.run(db,actor,action,now,mailbox=target,message=message,**args)
                         if action == 'open':

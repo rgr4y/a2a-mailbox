@@ -117,24 +117,28 @@ class OpsTest(unittest.TestCase):
             store = ops.bootstrap(Path(directory))
             for s in ('dead', 'live'):
                 ops.register(store, 'rob', s)
+            ops.invite(store, 'rob', 'invited', 'https://x.example')
             with closing(registry.connect(store.path)) as db, db:
                 identity.revoke(db, identity.issue(db, 'dead'))
                 identity.issue(db, 'live')
             self.assertEqual(self.run_ops(directory, 'prune-session', 'live'), (5, '', 'active'))
+            self.assertEqual(self.run_ops(directory, 'prune-session', 'invited'), (5, '', 'active'))
             self.assertEqual(self.run_ops(directory, 'prune-session', 'ghost'), (4, '', 'unknown'))
             self.assertEqual(self.run_ops(directory, 'prune-session', 'dead'), (0, 'pruned dead\n', ''))
             self.assertEqual(self.run_ops(directory, 'prune-session', 'dead'), (4, '', 'unknown'))
             with closing(registry.connect(store.path)) as db:
-                self.assertEqual([r[0] for r in db.execute('SELECT id FROM logical_sessions')], ['live'])
+                self.assertEqual([r[0] for r in db.execute('SELECT id FROM logical_sessions ORDER BY id')], ['invited', 'live'])
 
     def test_prune_dead_deletes_every_dead_session(self):
         with TemporaryDirectory() as directory:
             store = ops.bootstrap(Path(directory))
             for s in ('a', 'b', 'live'):
                 ops.register(store, 'rob', s)
+            ops.invite(store, 'rob', 'invited', 'https://x.example')
+            ops.invite(store, 'rob', 'lapsed', 'https://x.example', now_ms=1000)
             with closing(registry.connect(store.path)) as db, db:
                 identity.issue(db, 'live')
-            self.assertEqual(self.run_ops(directory, 'prune-dead'), (0, 'pruned a\npruned b\n2 pruned\n', ''))
+            self.assertEqual(self.run_ops(directory, 'prune-dead'), (0, 'pruned a\npruned b\npruned lapsed\n3 pruned\n', ''))
             self.assertEqual(self.run_ops(directory, 'prune-dead'), (0, '0 pruned\n', ''))
             with closing(registry.connect(store.path)) as db:
-                self.assertEqual([r[0] for r in db.execute('SELECT id FROM logical_sessions')], ['live'])
+                self.assertEqual([r[0] for r in db.execute('SELECT id FROM logical_sessions ORDER BY id')], ['invited', 'live'])

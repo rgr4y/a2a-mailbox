@@ -334,6 +334,8 @@ class ConsoleBrowserTest(unittest.TestCase):
             identity.register(db, identity.Identity('codex', 'olddead'))
             identity.revoke(db, identity.issue(db, 'olddead'))
             identity.register(db, identity.Identity('codex', 'neverjoined'))
+            identity.register(db, identity.Identity('codex', 'invited'))
+            identity.create_invite(db, 'invited', 10**15)
         store = delivery.Store(self.state_dir / 'mail.sqlite', b'k' * 32)
         mailbox_url = self._serve(mailbox_http.application(store, audit=lambda event: None))
         (self.console_dir / 'mailbox.token').write_text(console_token + '\n', encoding='ascii')
@@ -354,6 +356,7 @@ class ConsoleBrowserTest(unittest.TestCase):
             # PRUNE only on dead rows.
             self.assertTrue(row('alice').locator('.session-prune').is_hidden())
             self.assertTrue(row('console').locator('.session-prune').is_hidden())
+            self.assertTrue(row('invited').locator('.session-prune').is_hidden())  # pending invite
             self.assertTrue(row('olddead').locator('.session-prune').is_visible())
 
             # Cancel keeps the session.
@@ -398,7 +401,7 @@ class ConsoleBrowserTest(unittest.TestCase):
             self.assertTrue(page.locator('#prune-error').is_hidden())
             self.assertTrue(page.locator('#prune-dead').is_disabled())
             names = page.eval_on_selector_all('#sessions-list .session-name', 'els => els.map(e => e.title)')
-            self.assertEqual(sorted(names), ['alice', 'bob', 'console'])
+            self.assertEqual(sorted(names), ['alice', 'bob', 'console', 'invited'])
             browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 
