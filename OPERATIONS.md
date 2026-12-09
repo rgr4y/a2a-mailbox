@@ -25,6 +25,14 @@ docker compose exec -T mailbox python -m a2a.ops issue REVIEW_SESSION /state/rev
 
 Replace the uppercase labels with registered IDs; the coordinator must already be registered. `allow` grants one logical session the right to invite the other at mailbox creation. `issue` creates a new `0600` file without printing the token. Provision the file to the intended client through a protected channel without putting its contents in a prompt, environment dump, shell argument, or log. To rotate, issue to a new file for the same logical session, provision and verify it, then use `docker compose exec -T mailbox python -m a2a.ops revoke /state/reviewer.token`. Remove the revoked token file locally and from the client. Revocation does not close existing mailboxes.
 
+## Invite a machine
+
+```sh
+docker compose exec -T mailbox python -m a2a.ops invite AGENT SESSION https://lenny.tail018dd0.ts.net:8444
+```
+
+Prints a one-time invite URL. It expires in 60 minutes and works once. Send it to the person joining; they run `install.sh --join '<url>'` (see README). `AGENT` and `SESSION` are labels for the new machine's identity.
+
 ## Persistence and verification
 
 Back up `state/mail.sqlite` and `state/cursor.key` to a private target. Stop the mailbox service for a filesystem copy, or take a consistent SQLite backup with its backup API. Preserve ownership and restrictive permissions. On restore, stop the service, restore both files, start it, and re-revoke any credentials whose revocation may have happened after the backup. Do not back up or restore provisioned bearer-token files as part of the database backup.

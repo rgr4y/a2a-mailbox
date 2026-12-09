@@ -34,6 +34,18 @@ Paste one of the prompts below into that agent from any directory. It will ask f
 
 ## Claude Code
 
+Ask the server operator for a one-time invite URL (valid 60 minutes), then run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '<invite-url>'
+```
+
+It installs the plugin, enrolls this machine (writes `~/.config/a2a-mailbox/default.json` and `default.token`, mode `0600`) and runs the doctor check. If the profile already exists it stops with `profile_exists`; remove `~/.config/a2a-mailbox/default.token` to re-join. Then start a new Claude Code session and run `/a2a-mailbox:doctor`.
+
+### Manual setup (fallback)
+
+Paste this prompt into Claude Code if you already have a token file and no invite:
+
 ```text
 Install the A2A mailbox Claude Code plugin from https://github.com/rgr4y/a2a-mailbox and set up a profile. Do the steps yourself; ask me only for what is listed in step 1.
 
