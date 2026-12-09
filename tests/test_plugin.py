@@ -207,6 +207,46 @@ class PluginTest(unittest.TestCase):
             write_profile(root / 'config','default',origin,token)
             self.assertEqual(self.tool(root,'invite',name='newbie',key='k1')[0],{'ok':False,'code':'forbidden'})
 
+    def add_peer(self, root, name='laptop2'):
+        with closing(registry.connect(root / 'server.sqlite')) as db, db:
+            identity.register(db,identity.Identity('tester',name))
+
+    def test_peers_lists_others(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            self.assertEqual(self.tool(root,'peers')[0],{'items':[]})
+            self.add_peer(root)
+            with closing(registry.connect(root / 'server.sqlite')) as db, db:
+                identity.issue(db,'laptop2')
+            self.assertEqual(self.tool(root,'peers')[0],{'items':[{'session':'laptop2','agent':'tester'}]})
+
+    def test_send_to_creates_then_reuses_conversation(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            self.add_peer(root)
+            me = str(uuid4())
+            first, _ = self.tool(root,'send_to',me,peer='laptop2',key='k1',text='hi')
+            second, _ = self.tool(root,'send_to',me,peer='laptop2',key='k2',text='again',data={'type':'note','payload':{'n':1}})
+            self.assertEqual(first['mailbox'],second['mailbox'])
+            self.assertEqual((first['message']['text'],second['message']['text']),('hi','again'))
+            self.assertEqual(self.tool(root,'bound',me)[0]['mailboxes'],[first['mailbox']])
+            self.assertEqual([m['text'] for m in self.tool(root,'read',me,mailbox=first['mailbox'])[0]['items']],['hi','again'])
+            retry, _ = self.tool(root,'send_to',me,peer='laptop2',key='k1',text='hi')
+            self.assertEqual(retry,first)
+            self.assertEqual(self.tool(root,'send_to',me,peer='nobody',key='k3',text='x')[0],{'ok':False,'code':'not_found'})
+            self.assertEqual(self.tool(root,'send_to',me,peer='laptop2',key='k'*121,text='x')[0]['code'],'invalid_arguments')
+
+    def test_send_to_skips_expired_conversation(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            self.add_peer(root)
+            me = str(uuid4())
+            first, _ = self.tool(root,'send_to',me,peer='laptop2',key='k1',text='hi')
+            with closing(registry.connect(root / 'server.sqlite')) as db, db:
+                db.execute('UPDATE mailboxes SET expires_at=1 WHERE id=?',(first['mailbox'],))
+            second, _ = self.tool(root,'send_to',me,peer='laptop2',key='k2',text='again')
+            self.assertNotEqual(first['mailbox'],second['mailbox'])
+
     def test_enroll_refuses_existing_token_without_network(self):
         with mailbox_server() as (root, token, origin, audit):
             url = f'{origin}/#{self.invite(root)}'

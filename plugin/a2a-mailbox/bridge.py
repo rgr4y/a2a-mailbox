@@ -1,5 +1,6 @@
 """Claude Code and Codex hooks and stdio MCP client for the HTTP JSON API."""
 from contextlib import closing
+from datetime import datetime
 from http.client import HTTPConnection, HTTPSConnection, HTTPException
 import json
 import os
@@ -9,12 +10,13 @@ from secrets import token_urlsafe
 import sqlite3
 import stat
 import sys
-from time import monotonic
+from time import monotonic, time
 from typing import NamedTuple
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 ID = re.compile(r'[A-Za-z0-9_-]{1,128}')
+SEND_KEY = re.compile(r'[A-Za-z0-9_-]{1,120}')  # leaves room for the '-open' suffix
 PROFILE = re.compile(r'[A-Za-z0-9_-]{1,64}')
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 MAX_RESPONSE = 12 * 1024 * 1024
@@ -258,6 +260,7 @@ def hook(event):
 
 TEXT = {'type':'string'}
 IDENTIFIER = {'type':'string','pattern':'^[A-Za-z0-9_-]{1,128}$'}
+SEND_TO_KEY = {'type':'string','pattern':'^[A-Za-z0-9_-]{1,120}$'}
 BOOLEAN = {'type':'boolean'}
 TOOL_SPECS = {
     'join': ('Enroll this machine from a one-time invite URL (the full https://.../#code string). Works before any profile exists.',
@@ -281,6 +284,10 @@ TOOL_SPECS = {
              {'mailbox':IDENTIFIER,'key':IDENTIFIER,'text':TEXT,'data':{'type':'object'}},('mailbox','key','text')),
     'ack': ('Record receipt only. It does not mean acceptance or completion.',
             {'mailbox':IDENTIFIER,'key':IDENTIFIER,'message':IDENTIFIER},('mailbox','key','message')),
+    'peers': ('List other sessions on this server that can be messaged by name with send_to.',{},()),
+    'send_to': ('Send plain text to another session by name, opening or reusing the shared temporary mailbox and binding it. '
+                'Choose an idempotency key before sending and reuse it on not confirmed. Returns the mailbox and message.',
+                {'peer':IDENTIFIER,'key':SEND_TO_KEY,'text':TEXT,'data':{'type':'object'}},('peer','key','text')),
     'close': ('Close a bound temporary mailbox owned by the caller.',{'mailbox':IDENTIFIER,'key':IDENTIFIER},('mailbox','key')),
 }
 
@@ -297,6 +304,8 @@ def invoke(name, args, agent_session_id=None):
     for field, value in args.items():
         shape = props[field]
         if shape == IDENTIFIER and (not isinstance(value,str) or not ID.fullmatch(value)):
+            raise Problem('invalid_arguments')
+        if shape == SEND_TO_KEY and (not isinstance(value,str) or not SEND_KEY.fullmatch(value)):
             raise Problem('invalid_arguments')
         if shape == TEXT and not isinstance(value,str):
             raise Problem('invalid_arguments')
@@ -338,6 +347,10 @@ def invoke(name, args, agent_session_id=None):
         return opened
     if name == 'create_temporary':
         return client.call('POST',key=key,body={'type':'temporary','participants':args['participants']})
+    if name == 'peers':
+        return client.call('GET',base='/v1/peers')
+    if name == 'send_to':
+        return send_to(client,session,args['peer'],key,{k:args[k] for k in ('text','data') if k in args})
     if name == 'bind':
         client.call('GET',suffix)
         bind(session,box)
@@ -354,6 +367,33 @@ def invoke(name, args, agent_session_id=None):
     if name == 'close':
         return client.call('POST',f'/{box}/close',key=key)
     raise Problem('invalid_arguments')
+
+
+def millis(stamp):
+    return datetime.fromisoformat(stamp.replace('Z','+00:00')).timestamp()*1000
+
+
+def conversation(client, me, peer):
+    """Newest live temporary mailbox shared by exactly me and peer, by the server's expiry and the local clock."""
+    best, after = None, None
+    while True:
+        page = client.call('GET',after=after)
+        for box in page['items']:
+            if (box.get('type') == 'temporary' and set(box.get('participants',())) == {me,peer}
+                    and millis(box['expires_at']) > time()*1000
+                    and (best is None or millis(box['created_at']) > millis(best['created_at']))):
+                best = box
+        after = page.get('next_cursor')
+        if not page['items'] or not after:
+            return best
+
+
+def send_to(client, session, peer, key, body):
+    me = client.call('GET',base='/v1/session')['session']
+    box = conversation(client,me,peer) or client.call(
+        'POST',key=key+'-open',body={'type':'temporary','participants':[peer]})
+    bind(session,box['id'])
+    return {'mailbox':box['id'],'message':client.call('POST',f"/{box['id']}/messages",key=key,body=body)}
 
 
 def codex_session_id(params):
