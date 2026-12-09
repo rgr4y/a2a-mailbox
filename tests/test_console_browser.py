@@ -202,7 +202,7 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.fill('#login-token', self.token)
             page.click('#login-form button[type="submit"]')
             page.wait_for_selector('#app-view:not([hidden])')
-            page.wait_for_selector('#overview-mailboxes tr')
+            page.wait_for_selector('#mailbox-list tr')
 
             # Single Phosphor theme: JetBrains Mono is the body font and is self-hosted
             body_font = page.evaluate('getComputedStyle(document.body).fontFamily')
@@ -214,7 +214,7 @@ class ConsoleBrowserTest(unittest.TestCase):
             )
             self.assertIn('400', loaded)
             self.assertFalse(page.evaluate("document.documentElement.hasAttribute('data-theme')"))
-            state_cell = page.locator('#overview-mailboxes .mailbox-state').first
+            state_cell = page.locator('#mailbox-list .mailbox-state').first
             self.assertEqual(state_cell.get_attribute('data-state'), state_cell.text_content())
 
             # Optionally save canonical overview screenshot for docs/
@@ -263,7 +263,7 @@ class ConsoleBrowserTest(unittest.TestCase):
             # Screenshot matrix: 3 densities x 2 reduced-motion modes
             shot_dir = Path(self.tmp.name) / 'shots'
             shot_dir.mkdir()
-            page.goto(f'{self.base_url}/#/overview', wait_until='domcontentloaded')
+            page.goto(f'{self.base_url}/#/mailbox', wait_until='domcontentloaded')
             for motion in ('no-preference', 'reduce'):
                 page.emulate_media(reduced_motion=motion)
                 for density in ('compact', 'comfortable', 'spacious'):
@@ -463,6 +463,42 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.wait_for_selector('.search-hit')
             self.assertEqual(hrefs('.search-hit a.hit-mailbox'), ['#/mailbox/' + box])
             self.assertEqual(hrefs('.search-hit a.session-link'), [alice])
+            browser.close()
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
+    def test_overview_merged_into_mailboxes(self):
+        with self._db() as db, db:
+            identity.register(db, identity.Identity('codex', 'carol'))
+            db.execute('INSERT INTO participants VALUES (?, ?)', (self.box['id'], 'carol'))
+        page_errors = []
+        with sync_playwright() as p:
+            browser, page = self._browser(p)
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            self._login(page, self.base_url)
+            # No Overview tab or page; the default route is Mailboxes.
+            self.assertEqual(page.locator('.tab[data-page="overview"], #page-overview').count(), 0)
+            self.assertEqual(page.eval_on_selector_all('#nav-tabs .tab', 'els => els.map(e => e.dataset.page)'),
+                             ['mailbox', 'sessions', 'activity', 'search', 'requests', 'system'])
+            page.wait_for_selector('#page-mailbox:not([hidden]) #mailbox-list tr')
+            self.assertEqual(page.get_attribute('.tab.is-active', 'data-page'), 'mailbox')
+            # The alerts strip sits at the top of the Mailboxes list.
+            page.wait_for_selector('#mailbox-alerts .alert-row')
+            self.assertTrue(page.evaluate(
+                "document.getElementById('mailbox-list-view').firstElementChild.nextElementSibling.id === 'mailbox-alerts'"))
+            self.assertIn('#/activity?session=carol', page.eval_on_selector_all(
+                '#mailbox-alerts a', 'els => els.map(e => e.getAttribute("href"))'))
+            # Number keys follow the new tab order.
+            page.click('h2')
+            for key, page_name in (('2', 'sessions'), ('6', 'system'), ('1', 'mailbox')):
+                page.keyboard.press(key)
+                page.wait_for_function('p => document.querySelector(".tab.is-active").dataset.page === p', arg=page_name)
+            page.keyboard.press('7')
+            page.wait_for_timeout(100)
+            self.assertEqual(page.get_attribute('.tab.is-active', 'data-page'), 'mailbox')
+            self.assertEqual(page.evaluate('window.location.hash'), '#/mailbox')
+            page.keyboard.press('?')
+            self.assertIn('1-6', page.text_content('#shortcuts-dialog').replace(' ', ''))
+            page.keyboard.press('Escape')
             browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 

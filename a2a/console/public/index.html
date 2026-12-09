@@ -48,7 +48,6 @@
   </div>
 
   <nav id="nav-tabs" class="tabs" aria-label="Pages">
-    <a href="#/overview" class="tab" data-page="overview">Overview</a>
     <a href="#/mailbox" class="tab" data-page="mailbox">Mailbox</a>
     <a href="#/sessions" class="tab" data-page="sessions">Sessions</a>
     <a href="#/activity" class="tab" data-page="activity">Activity</a>
@@ -58,18 +57,10 @@
   </nav>
 
   <main id="pages">
-    <section id="page-overview" class="page" data-page="overview" hidden>
-      <h2>Overview</h2>
-      <div id="overview-alerts" class="alerts"></div>
-      <table class="data">
-        <thead><tr><th>Mailbox</th><th>State</th><th>Participants</th><th>Messages</th><th>Last activity</th></tr></thead>
-        <tbody id="overview-mailboxes"></tbody>
-      </table>
-    </section>
-
     <section id="page-mailbox" class="page" data-page="mailbox" hidden>
       <div id="mailbox-list-view">
         <h2>Mailboxes</h2>
+        <div id="mailbox-alerts" class="alerts"></div>
         <div class="toolbar">
           <label for="mailbox-state">State</label>
           <select id="mailbox-state">
@@ -211,7 +202,7 @@
     <h2 id="shortcuts-title">Keyboard shortcuts</h2>
     <table class="data">
       <tbody>
-        <tr><td><kbd>1</kbd>-<kbd>7</kbd></td><td>Switch page</td></tr>
+        <tr><td><kbd>1</kbd>-<kbd>6</kbd></td><td>Switch page (Mailboxes, Sessions, Activity, Search, Requests, System)</td></tr>
         <tr><td><kbd>/</kbd></td><td>Focus search</td></tr>
         <tr><td><kbd>r</kbd></td><td>Refresh now</td></tr>
         <tr><td><kbd>s</kbd></td><td>Settings</td></tr>

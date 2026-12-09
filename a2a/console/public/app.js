@@ -2,7 +2,7 @@
 
 (function () {
   const STORAGE_KEY = "a2a_console_prefs_v1";
-  const PAGES = ["overview", "mailbox", "sessions", "activity", "search", "requests", "system"];
+  const PAGES = ["mailbox", "sessions", "activity", "search", "requests", "system"];
   const MAX_PAYLOAD_DEPTH = 8;
   const MAX_PAYLOAD_CHARS = 16384;
 
@@ -18,7 +18,7 @@
 
   const state = {
     authed: false,
-    page: "overview",
+    page: "mailbox",
     mailboxId: null,
     mailboxListCursor: null,
     mailboxListPages: 1,
@@ -519,7 +519,8 @@
     return s.revoked_credentials > 0 ? "revoked" : "none";
   }
 
-  async function loadOverview() {
+  // Alerts strip at the top of the Mailboxes list; /api/overview also feeds the status bar.
+  async function loadAlerts() {
     const data = await apiGet("/api/overview");
     if (!data) {
       return;
@@ -537,7 +538,7 @@
     }
     state.lastMsgCount = totalMsgs;
 
-    const alertsEl = $("overview-alerts");
+    const alertsEl = $("mailbox-alerts");
     clearNode(alertsEl);
     (data.alerts || []).forEach(function (al) {
       const frag = cloneTemplate("tpl-alert-row");
@@ -556,15 +557,6 @@
       }
       alertsEl.appendChild(frag);
     });
-
-    const tbody = $("overview-mailboxes");
-    clearNode(tbody);
-    (data.mailboxes || []).forEach(function (box) {
-      tbody.appendChild(renderMailboxRow(box));
-    });
-    if (!data.mailboxes || data.mailboxes.length === 0) {
-      appendNotice(alertsEl, "IDLE", "No live mailboxes.");
-    }
   }
 
   // ---- Mailbox list (paged; a refresh reloads every page already shown) ----
@@ -895,7 +887,7 @@
     if (!inThread) {
       stopRetroScroll();
       state.thread = null;
-      await loadMailboxList(false);
+      await Promise.all([loadAlerts(), loadMailboxList(false)]);
       return;
     }
     try {
@@ -1208,9 +1200,7 @@
       return;
     }
     try {
-      if (state.page === "overview") {
-        await loadOverview();
-      } else if (state.page === "mailbox") {
+      if (state.page === "mailbox") {
         await loadMailboxPage();
       } else if (state.page === "sessions") {
         await loadSessions();
@@ -1232,11 +1222,11 @@
 
   // #/page[/id][?key=value...]; the query carries filters, e.g. #/activity?session=x.
   function parseHash() {
-    const raw = (window.location.hash || "#/overview").replace(/^#\/?/, "");
+    const raw = (window.location.hash || "#/mailbox").replace(/^#\/?/, "");
     const q = raw.indexOf("?");
     const parts = (q >= 0 ? raw.slice(0, q) : raw).split("/").filter(Boolean);
     const params = new URLSearchParams(q >= 0 ? raw.slice(q + 1) : "");
-    const page = PAGES.includes(parts[0]) ? parts[0] : "overview";
+    const page = PAGES.includes(parts[0]) ? parts[0] : "mailbox";
     const mailboxId = page === "mailbox" && parts[1] ? decodeURIComponent(parts[1]) : null;
     return { page: page, mailboxId: mailboxId, params: params };
   }
@@ -1329,7 +1319,7 @@
     if (state.pendingG) {
       state.pendingG = false;
       window.clearTimeout(state.pendingGTimer);
-      const map = { o: "overview", m: "mailbox", s: "sessions", a: "activity", r: "requests", y: "system" };
+      const map = { m: "mailbox", s: "sessions", a: "activity", r: "requests", y: "system" };
       if (map[ev.key]) {
         ev.preventDefault();
         window.location.hash = "#/" + map[ev.key];
@@ -1343,7 +1333,7 @@
       }, 800);
       return;
     }
-    if (ev.key >= "1" && ev.key <= "7") {
+    if (ev.key >= "1" && ev.key <= String(PAGES.length)) {
       window.location.hash = "#/" + PAGES[Number(ev.key) - 1];
       return;
     }
