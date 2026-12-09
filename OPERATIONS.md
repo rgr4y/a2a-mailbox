@@ -79,7 +79,7 @@ The service prunes inactive temporary mailboxes each minute; the API denies acce
 
 ## Operator console (opt-in)
 
-The read-only operator console runs as an opt-in Compose profile (`profiles: [console]`), so bare `docker compose up -d --build` stays API-only. It binds to host loopback `127.0.0.1:8092` and mounts `./state:/state:ro` and `./console:/console:ro`.
+The operator console runs as an opt-in Compose profile (`profiles: [console]`), so bare `docker compose up -d --build` stays API-only. It binds to host loopback `127.0.0.1:8092` and mounts `./state:/state:ro` and `./console:/console:ro`.
 
 ### Issue or revoke an operator token
 
@@ -98,9 +98,9 @@ docker compose --profile console run --rm -v ./console:/console:rw console \
   python -m a2a.console revoke /console/operator.token
 ```
 
-Remove the revoked token file afterward.
+Remove the revoked token file afterward. Active cookies for that operator are rejected on the next request.
 
-`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the Invite machine form. The console ignores it unless it is a regular file with mode `0600` or tighter; the form then returns `invites_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`. Active cookies for that operator are rejected on the next request.
+`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the Invite machine form. The console ignores it unless it is a regular file with mode `0600` or tighter; the form then returns `invites_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`.
 
 ### Start and stop
 
