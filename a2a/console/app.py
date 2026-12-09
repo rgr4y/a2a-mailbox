@@ -1,7 +1,7 @@
 """WSGI application for the A2A mailbox operator console.
 
-Read-only except the admin writes (POST /api/invites, /api/sessions/{id}/prune and
-/api/sessions/prune-dead), which proxy to the mailbox admin API with console/mailbox.token."""
+Read-only except the admin writes (POST /api/invites, /api/sessions/{id}/prune,
+/api/sessions/prune-dead and /api/flush), which proxy to the mailbox admin API with console/mailbox.token."""
 import http.client
 import json
 import os
@@ -140,6 +140,22 @@ def _read_empty_body(env):
         return json.loads(env['wsgi.input'].read(length).decode('utf-8')) == {}
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False
+
+
+def _read_flush_body(env):
+    """{'confirm': 'FLUSH'} for exactly that application/json body, else None."""
+    try:
+        length = int(env.get('CONTENT_LENGTH') or 0)
+    except ValueError:
+        return None
+    ctype = (env.get('CONTENT_TYPE') or '').split(';', 1)[0].strip().lower()
+    if length <= 0 or length > MAX_INVITE_BODY or ctype != 'application/json':
+        return None
+    try:
+        data = json.loads(env['wsgi.input'].read(length).decode('utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return {'confirm': 'FLUSH'} if data == {'confirm': 'FLUSH'} else None
 
 
 def _call_mailbox(mailbox_url, token, method, path, body=None, *, idempotent=False, timeout=MAILBOX_TIMEOUT_S):
@@ -663,6 +679,14 @@ def application(*, state_dir, console_dir, config=None, logger=None):
                 status, op_label, resp = _admin_write(
                     env, start_response, _read_invite_body,
                     lambda token, body: _post_invite(cfg['mailbox_url'], token, body), 'invites_unavailable')
+                return resp
+
+            if path_info == '/api/flush':
+                route_name = 'flush'
+                status, op_label, resp = _admin_write(
+                    env, start_response, _read_flush_body,
+                    lambda token, body: _call_mailbox(cfg['mailbox_url'], token, 'POST', '/v1/admin/flush', body),
+                    'admin_unavailable')
                 return resp
 
             if path_info == PRUNE_DEAD_PATH:

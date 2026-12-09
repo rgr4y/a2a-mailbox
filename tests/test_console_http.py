@@ -520,8 +520,8 @@ class ConsoleInviteTest(ConsoleBase):
         self.assertEqual(self.stub.calls, [])
 
 
-class ConsolePruneTest(ConsoleBase):
-    """POST /api/sessions/{id}/prune and /api/sessions/prune-dead: proxied like /api/invites."""
+class AdminWriteBase(ConsoleBase):
+    """A console wired to a stub mailbox with a valid mailbox.token and a logged-in cookie."""
 
     def setUp(self):
         super().setUp()
@@ -547,6 +547,10 @@ class ConsolePruneTest(ConsoleBase):
         if origin:
             hdrs['Origin'] = self.origin if origin is True else origin
         return call_wsgi(app or self.app, method, path, body=body, headers=hdrs)
+
+
+class ConsolePruneTest(AdminWriteBase):
+    """POST /api/sessions/{id}/prune and /api/sessions/prune-dead: proxied like /api/invites."""
 
     def test_prune_routes_check_tailscale_cookie_origin_and_body_first(self):
         ts_app = console_app.application(
@@ -624,6 +628,58 @@ class ConsolePruneTest(ConsoleBase):
         path = self.console_dir / 'mailbox.token'
         path.write_text(self.mailbox_token + '\n', encoding='ascii')
         os.chmod(path, 0o600)
+
+
+class ConsoleFlushTest(AdminWriteBase):
+    """POST /api/flush: proxied to POST /v1/admin/flush with the same gate as the other admin writes."""
+
+    def test_flush_gate_order(self):
+        ts_app = console_app.application(
+            state_dir=self.state_dir, console_dir=self.console_dir,
+            config={'origin': self.origin, 'mailbox_url': self.stub.url, 'tailscale_logins': ['rob@example.com']},
+            logger=self.logger,
+        )
+        good = b'{"confirm":"FLUSH"}'
+        self.assertEqual(self._post('/api/flush', good, method='GET')[0], 405)
+        st, _, body = self._post('/api/flush', good, app=ts_app)
+        self.assertEqual((st, json.loads(body)['code']), (403, 'forbidden'))
+        st, h, body = self._post('/api/flush', good, cookie=False)
+        self.assertEqual((st, json.loads(body)['code']), (401, 'unauthorized'))
+        self._assert_security_headers(h)
+        for origin in (False, 'https://evil.example'):
+            st, _, body = self._post('/api/flush', good, origin=origin)
+            self.assertEqual((st, json.loads(body)['code']), (403, 'forbidden'), origin)
+        for ctype, raw in (('text/plain', good), ('application/json', b'{}'), ('application/json', b'{"confirm":"flush"}'),
+                           ('application/json', b'{"confirm":"FLUSH","x":1}'), ('application/json', b'not json'), (None, good)):
+            st, _, body = self._post('/api/flush', raw, ctype=ctype)
+            self.assertEqual((st, json.loads(body)['code']), (400, 'bad_request'), (ctype, raw))
+        self.assertEqual(self.stub.calls, [])
+
+    def test_flush_forwards_confirm_body(self):
+        counts = {'flushed': True, 'sessions': 4, 'mailboxes': 2, 'messages': 9}
+        self.stub.status, self.stub.payload = 200, counts
+        st, h, body = self._post('/api/flush', b'{"confirm":"FLUSH"}')
+        self.assertEqual((st, json.loads(body)), (200, counts))
+        self._assert_security_headers(h)
+        call, = self.stub.calls
+        self.assertEqual((call['method'], call['path'], call['body']), ('POST', '/v1/admin/flush', {'confirm': 'FLUSH'}))
+        self.assertEqual(call['authorization'], 'Bearer ' + self.mailbox_token)
+        self.assertEqual(call['content_type'], 'application/json')
+        logs = self.log_buf.getvalue()
+        self.assertNotIn(self.mailbox_token, logs)
+        self.assertIn('"route":"flush"', logs)
+
+    def test_flush_without_token_or_admin_is_503(self):
+        for status, code in ((401, 'unauthenticated'), (403, 'forbidden')):
+            self.stub.status, self.stub.payload = status, {'code': code}
+            st, _, body = self._post('/api/flush', b'{"confirm":"FLUSH"}')
+            self.assertEqual((st, json.loads(body)), (503, {'code': 'admin_unavailable'}), status)
+        calls = len(self.stub.calls)
+        (self.console_dir / 'mailbox.token').unlink()
+        st, h, body = self._post('/api/flush', b'{"confirm":"FLUSH"}')
+        self.assertEqual((st, json.loads(body)['code']), (503, 'admin_unavailable'))
+        self._assert_security_headers(h)
+        self.assertEqual(len(self.stub.calls), calls)
 
 
 if __name__ == '__main__':
