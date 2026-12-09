@@ -10,9 +10,18 @@
 ./init.sh --admin-session SESSION [ORIGIN]
 ```
 
-`ORIGIN` is the public https origin (the bridge rejects http). It is required the first time and saved to `.env` as `A2A_PUBLIC_ORIGIN`. `NAME` is the main session's name (default `master`). The script writes `.env` (`COMPOSE_PROFILES=console`, `A2A_UID` and `A2A_GID` (the owner of an existing `state/`, else you; values already in `.env` are kept), and `A2A_CONSOLE_ORIGIN` for an origin ending in `:8444`), starts the mailbox and console, issues `console/operator.token` and `console/mailbox.token` (both `0600`), and prints an admin invite URL plus the `/a2a-mailbox:join` line for your main Claude session. Re-running keeps state and tokens and prints a new invite under `master-2`, `master-3`, ... Tailscale Serve is still yours to configure (see Start and stop).
+`ORIGIN` is the public https origin (the bridge rejects http). It is required the first time and saved to `.env` as `A2A_PUBLIC_ORIGIN`. `NAME` is the main session's name (default `master`). The script writes `.env` (`COMPOSE_PROFILES=console`, `A2A_UID` and `A2A_GID`, and `A2A_CONSOLE_ORIGIN` for an origin ending in `:8444`; the IDs default to the owner of an existing `state/`, else to you, and values already in `.env` are kept), starts the mailbox and console, issues `console/operator.token` and `console/mailbox.token` (both `0600`), and prints an admin invite URL plus the `/a2a-mailbox:join` line for your main Claude session. Re-running keeps state and tokens and prints a new invite under `master-2`, `master-3`, ... Tailscale Serve is still yours to configure (see Start and stop); init.sh warns if `ORIGIN` doesn't answer yet.
 
 `./init.sh --admin-session SESSION [ORIGIN]` promotes an already-joined session to admin instead of minting a new admin invite; it prints `Promoted SESSION to admin. Run /a2a-mailbox:invite <name> in that session.` and fails if no session has that name. Use it on servers set up before admin existed.
+
+## Upgrading an existing server
+
+On the mailbox host, in the Compose project directory:
+
+1. `git pull --ff-only`, then `./init.sh --admin-session <your session>`. It reuses `.env`, restarts the stack and makes your existing session an admin, so it can run `/a2a-mailbox:invite`. Plain `./init.sh` also upgrades, but prints a new admin invite you may not need.
+2. Check `A2A_UID`/`A2A_GID` in `.env`. If they were missing, init.sh set them to the owner of `state/` and said so.
+3. Grants are now off by default. Set `A2A_REQUIRE_GRANTS=1` in `.env` and run `docker compose up -d` if you want them back.
+4. Update the plugin to 0.4.0 on every client: `claude plugin update a2a-mailbox@a2a-local`. Older clients don't hear `send_to` conversations.
 
 ## Start and stop
 
