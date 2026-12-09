@@ -192,7 +192,12 @@ class DerivedFiguresTest(ConsoleFixture):
 
     def test_sessions(self):
         with self.read() as db:
-            items = {s['id']: s for s in queries.list_sessions(db, NOW, SETTINGS)['items']}
+            result = queries.list_sessions(db, NOW, SETTINGS)
+            first_page = queries.list_sessions(db, NOW, SETTINGS, limit=1)
+        items = {s['id']: s for s in result['items']}
+        # Dead (no unrevoked credential) counts every session, not just the page shown.
+        self.assertEqual(result['dead'], {'count': 2, 'ids': ['c', 'd']})
+        self.assertEqual(first_page['dead'], result['dead'])
         a, b, c = items['a'], items['b'], items['c']
         self.assertEqual((a['active_credentials'], a['revoked_credentials']), (1, 0))
         self.assertEqual((b['active_credentials'], b['revoked_credentials']), (1, 1))

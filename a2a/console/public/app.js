@@ -30,6 +30,8 @@
     pendingG: false,
     pendingGTimer: null,
     selectedRowIdx: -1,
+    dead: { count: 0, ids: [] },
+    pruneTarget: null,
     prefs: Object.assign({}, DEFAULT_PREFS),
   };
 
@@ -872,7 +874,9 @@
     clearNode(tbody);
     (sessData.items || []).forEach(function (s) {
       const frag = cloneTemplate("tpl-session-row");
-      frag.querySelector(".session-name").textContent = s.id + " (" + s.agent + ")";
+      const nameCell = frag.querySelector(".session-name");
+      nameCell.textContent = s.id + " (" + s.agent + ")";
+      nameCell.title = s.id;
       const statusCell = frag.querySelector(".session-status");
       statusCell.dataset.state = sessionState(s);
       statusCell.textContent =
@@ -880,8 +884,16 @@
       frag.querySelector(".session-created").textContent =
         s.sticky_mailbox ? shortId(s.sticky_mailbox) : "--";
       setTimeEl(frag.querySelector(".session-seen"), s.last_seen_at);
+      const prune = frag.querySelector(".session-prune");
+      prune.hidden = s.active_credentials !== 0;
+      prune.addEventListener("click", function () {
+        openPrune({ id: s.id });
+      });
       tbody.appendChild(frag);
     });
+    state.dead = sessData.dead || { count: 0, ids: [] };
+    $("prune-dead").disabled = state.dead.count === 0;
+    $("prune-dead-note").textContent = state.dead.count + " dead (no active credential)";
 
     const gHead = $("grants-head");
     const gBody = $("grants-list");
@@ -1200,6 +1212,10 @@
     if (!state.authed) {
       return;
     }
+    // An open dialog owns the keyboard (Enter must not follow a selected row behind it).
+    if (document.querySelector("dialog[open]")) {
+      return;
+    }
     const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
       if (ev.key === "Escape") {
@@ -1365,6 +1381,69 @@
     }
   }
 
+  // ---- Prune dead sessions ---------------------------------------------------
+  // The confirm is a <dialog> outside the table, so a poll re-render cannot wipe it.
+
+  function openPrune(target) {
+    state.pruneTarget = target;
+    let text;
+    if (target.id) {
+      text = "Prune session " + target.id + "?";
+    } else {
+      const dead = state.dead;
+      const more = dead.count - dead.ids.length;
+      text = "Prune " + dead.count + " dead session" + (dead.count === 1 ? "" : "s") + ": " +
+        dead.ids.join(", ") + (more > 0 ? " and " + more + " more" : "") + "?";
+    }
+    $("prune-text").textContent = text;
+    $("prune-dialog").showModal();
+    $("prune-cancel").focus();
+  }
+
+  async function submitPrune() {
+    const target = state.pruneTarget;
+    const errEl = $("prune-error");
+    const button = $("prune-confirm");
+    if (!target) {
+      return;
+    }
+    const path = target.id
+      ? "/api/sessions/" + encodeURIComponent(target.id) + "/prune"
+      : "/api/sessions/prune-dead";
+    button.disabled = true;
+    errEl.hidden = true;
+    try {
+      const resp = await fetch(path, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      let data = {};
+      try {
+        data = await resp.json();
+      } catch {
+        data = {};
+      }
+      if (resp.status === 401) {
+        showLogin();
+        return;
+      }
+      if (!resp.ok) {
+        errEl.textContent = "Prune failed: " + (data.code || "HTTP " + resp.status);
+        errEl.hidden = false;
+      }
+    } catch {
+      errEl.textContent = "Prune failed: network error";
+      errEl.hidden = false;
+    } finally {
+      button.disabled = false;
+      state.pruneTarget = null;
+      $("prune-dialog").close();
+      loadSessions().catch(function () {});
+    }
+  }
+
   // ---- Wire DOM events & boot -----------------------------------------------
 
   function wireEvents() {
@@ -1454,6 +1533,16 @@
     });
     $("activity-more").addEventListener("click", function () {
       loadActivity(true);
+    });
+    $("prune-dead").addEventListener("click", function () {
+      openPrune({ all: true });
+    });
+    $("prune-cancel").addEventListener("click", function () {
+      $("prune-dialog").close();
+    });
+    $("prune-confirm").addEventListener("click", submitPrune);
+    $("prune-dialog").addEventListener("close", function () {
+      state.pruneTarget = null;
     });
     $("invite-form").addEventListener("submit", function (ev) {
       ev.preventDefault();

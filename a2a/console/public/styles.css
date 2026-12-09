@@ -742,6 +742,58 @@ table.grants td.grant-cell {
   min-width: 0;
 }
 
+/* ===== Session prune ===== */
+.btn-danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.btn-danger:hover,
+.btn-danger:active {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--bg-void);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+#prune-error {
+  margin-bottom: var(--gap);
+}
+
+table.data td.session-actions {
+  text-align: right;
+}
+
+.session-prune {
+  padding: 2px 8px;
+}
+
+.prune-warning {
+  color: var(--bad);
+  font-size: var(--fs-sm);
+}
+
+.dialog-actions {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ===== Mailbox detail & messages ===== */
 .toolbar-note {
   color: var(--ink-dim);

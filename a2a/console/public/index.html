@@ -122,8 +122,13 @@
         <p id="invite-error" class="error" role="alert" hidden></p>
         <div id="invite-result" aria-live="polite"></div>
       </section>
+      <div class="toolbar">
+        <button type="button" class="btn btn-danger" id="prune-dead" disabled>[ PRUNE ALL DEAD ]</button>
+        <span id="prune-dead-note" class="toolbar-note"></span>
+      </div>
+      <p id="prune-error" class="error" role="alert" hidden></p>
       <table class="data">
-        <thead><tr><th>Session</th><th>Status</th><th>Sticky mailbox</th><th>Last seen</th></tr></thead>
+        <thead><tr><th>Session</th><th>Status</th><th>Sticky mailbox</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody id="sessions-list"></tbody>
       </table>
       <h3>Grants</h3>
@@ -218,6 +223,16 @@
     <form method="dialog"><button class="btn">[ CLOSE ]</button></form>
   </dialog>
 
+  <dialog id="prune-dialog" aria-labelledby="prune-title">
+    <h2 id="prune-title">Prune sessions</h2>
+    <p id="prune-text"></p>
+    <p class="prune-warning">Permanent: this deletes the sessions, their credentials, grants and invites, the mailboxes they own with every message in them, and the messages they sent to other mailboxes. It cannot be undone.</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="prune-cancel">[ CANCEL ]</button>
+      <button type="button" class="btn btn-danger" id="prune-confirm">[ PRUNE ]</button>
+    </div>
+  </dialog>
+
   <dialog id="about-dialog" aria-labelledby="about-title">
     <h2 id="about-title">About</h2>
     <pre class="ascii-frame" id="about-text">+--------------------------------------------+
@@ -304,6 +319,7 @@
     <td class="session-status"></td>
     <td class="session-created"></td>
     <td><time class="session-seen"></time></td>
+    <td class="session-actions"><button type="button" class="btn btn-danger session-prune" hidden>[ PRUNE ]</button></td>
   </tr>
 </template>
 

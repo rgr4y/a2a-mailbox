@@ -8,7 +8,9 @@ from pathlib import Path
 from socketserver import ThreadingMixIn
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
-from a2a import audit, delivery, identity, registry
+from contextlib import closing
+
+from a2a import audit, delivery, http as mailbox_http, identity, registry
 from a2a.console import app as console_app, auth
 from test_console_http import INVITE_URL, StubMailbox
 
@@ -139,6 +141,35 @@ class ConsoleBrowserTest(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=5)
         self.tmp.cleanup()
+
+    def _serve(self, wsgi):
+        server = make_server('127.0.0.1', 0, wsgi, server_class=_ThreadingWSGIServer, handler_class=_QuietHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def stop():
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+        self.addCleanup(stop)
+        return f'http://127.0.0.1:{server.server_port}'
+
+    def _browser(self, p):
+        launch_kwargs = {'headless': True}
+        if CHROME_PATH.exists():
+            launch_kwargs['executable_path'] = str(CHROME_PATH)
+        browser = p.chromium.launch(**launch_kwargs)
+        page = browser.new_context(viewport={'width': 1280, 'height': 800}).new_page()
+        return browser, page
+
+    def _login(self, page, base_url):
+        page.goto(base_url + '/', wait_until='domcontentloaded')
+        page.fill('#login-token', self.token)
+        page.click('#login-form button[type="submit"]')
+        page.wait_for_selector('#app-view:not([hidden])')
+
+    def _db(self):
+        return closing(registry.connect(self.state_dir / 'mail.sqlite'))
 
     def test_hostile_content_zero_xss_and_screenshots(self):
         launch_kwargs = {'headless': True}
@@ -292,6 +323,82 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.wait_for_selector('#invite-error:not([hidden])')
             self.assertIn('conflict', page.text_content('#invite-error'))
             self.assertEqual(page.locator('#invite-result .invite-url').count(), 0)
+            browser.close()
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
+    def test_prune_flow_with_confirm_against_real_mailbox_api(self):
+        # The console talks to the real mailbox app on the same mail.sqlite, as an admin session.
+        with self._db() as db, db:
+            identity.register(db, identity.Identity('console', 'console'), admin=True)
+            console_token = identity.issue(db, 'console')
+            identity.register(db, identity.Identity('codex', 'olddead'))
+            identity.revoke(db, identity.issue(db, 'olddead'))
+            identity.register(db, identity.Identity('codex', 'neverjoined'))
+        store = delivery.Store(self.state_dir / 'mail.sqlite', b'k' * 32)
+        mailbox_url = self._serve(mailbox_http.application(store, audit=lambda event: None))
+        (self.console_dir / 'mailbox.token').write_text(console_token + '\n', encoding='ascii')
+        os.chmod(self.console_dir / 'mailbox.token', 0o600)
+        base = self._serve(console_app.application(
+            state_dir=self.state_dir, console_dir=self.console_dir, config={'mailbox_url': mailbox_url}))
+        page_errors = []
+
+        def row(session):
+            return page.locator('#sessions-list tr.session-row', has=page.locator(f'.session-name[title="{session}"]'))
+
+        with sync_playwright() as p:
+            browser, page = self._browser(p)
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            self._login(page, base)
+            page.goto(f'{base}/#/sessions', wait_until='domcontentloaded')
+            row('olddead').wait_for()
+            # PRUNE only on dead rows.
+            self.assertTrue(row('alice').locator('.session-prune').is_hidden())
+            self.assertTrue(row('console').locator('.session-prune').is_hidden())
+            self.assertTrue(row('olddead').locator('.session-prune').is_visible())
+
+            # Cancel keeps the session.
+            row('olddead').locator('.session-prune').click()
+            dialog = page.locator('#prune-dialog')
+            self.assertTrue(dialog.is_visible())
+            text = page.text_content('#prune-text')
+            self.assertIn('olddead', text)
+            self.assertIn('permanent', page.text_content('#prune-dialog').lower())
+            page.click('#prune-cancel')
+            self.assertFalse(dialog.is_visible())
+            self.assertEqual(row('olddead').count(), 1)
+
+            # Confirm deletes it and the table refreshes.
+            row('olddead').locator('.session-prune').click()
+            page.click('#prune-confirm')
+            row('olddead').wait_for(state='detached')
+            with self._db() as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM logical_sessions WHERE id='olddead'").fetchone())
+
+            # A session that comes alive before the confirm: the mailbox refuses, the code is shown.
+            row('neverjoined').locator('.session-prune').click()
+            with self._db() as db, db:
+                token = identity.issue(db, 'neverjoined')
+            page.click('#prune-confirm')
+            page.wait_for_selector('#prune-error:not([hidden])')
+            self.assertIn('session_active', page.text_content('#prune-error'))
+            self.assertEqual(row('neverjoined').count(), 1)
+
+            # PRUNE ALL DEAD names the count and the sessions.
+            with self._db() as db, db:
+                identity.revoke(db, token)
+            with page.expect_response(lambda r: '/api/sessions' in r.url):
+                page.keyboard.press('r')
+            page.wait_for_selector('#prune-dead:not([disabled])')
+            page.click('#prune-dead')
+            text = page.text_content('#prune-text')
+            self.assertIn('1', text)
+            self.assertIn('neverjoined', text)
+            page.click('#prune-confirm')
+            row('neverjoined').wait_for(state='detached')
+            self.assertTrue(page.locator('#prune-error').is_hidden())
+            self.assertTrue(page.locator('#prune-dead').is_disabled())
+            names = page.eval_on_selector_all('#sessions-list .session-name', 'els => els.map(e => e.title)')
+            self.assertEqual(sorted(names), ['alice', 'bob', 'console'])
             browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 

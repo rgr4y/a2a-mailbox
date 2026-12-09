@@ -277,6 +277,9 @@ def audit_usage(audit, column):
     return {r['who']: {'requests': r['requests'], 'last_seen': r['last_seen']} for r in rows}
 
 
+DEAD_SHOWN = 20  # dead session IDs listed by name in the prune confirm
+
+
 def list_sessions(db, now, settings, audit=None, *, after=None, limit=PAGE):
     cursor = None if after is None else decode_cursor(after, id=str)['id']
     sessions, more = page([dict(r) for r in db.query('sessions', '''
@@ -316,8 +319,12 @@ def list_sessions(db, now, settings, audit=None, *, after=None, limit=PAGE):
         s['requests'] = by_session.get(s['id']) if audit is not None else None
         seen = [t for t in (s['last_activity_at'], (s['requests'] or {}).get('last_seen')) if t is not None]
         s['last_seen_at'] = max(seen) if seen else None
+    # Across every page, so the UI's PRUNE ALL DEAD confirm names what the mailbox will delete.
+    dead = [r[0] for r in db.query('dead_sessions', '''SELECT s.id FROM logical_sessions s WHERE NOT EXISTS
+        (SELECT 1 FROM credentials c WHERE c.session_id = s.id AND c.revoked = 0) ORDER BY s.id''')]
     return {'items': sessions, 'next_cursor': encode_cursor(id=sessions[-1]['id']) if more else None,
-            'audit_available': audit is not None, 'window': settings.activity_window}
+            'audit_available': audit is not None, 'window': settings.activity_window,
+            'dead': {'count': len(dead), 'ids': dead[:DEAD_SHOWN]}}
 
 
 def get_grants(db, now):
