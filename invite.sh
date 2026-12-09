@@ -1,5 +1,6 @@
 #!/bin/sh
-# Print a one-time invite URL for a new machine to join this mailbox.
+# Print a one-time invite URL for a new machine to join this mailbox, then the
+# matching /a2a-mailbox:join slash command on a second line.
 # Run on the mailbox host, from the Compose project directory.
 set -eu
 
@@ -14,7 +15,9 @@ The public origin comes from A2A_PUBLIC_ORIGIN, set in the environment or
 in .env next to this script, e.g.
   A2A_PUBLIC_ORIGIN=https://mailbox.example.net:8444
 
-The URL works once and expires in 60 minutes. On the new machine run:
+Prints the URL, then `/a2a-mailbox:join <url>` to paste into a Claude session
+with the plugin. The URL works once and expires in 60 minutes. Or, on the new
+machine run:
   curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '<url>'
 EOF
   exit 2

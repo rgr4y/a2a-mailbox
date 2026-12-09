@@ -50,8 +50,8 @@ version=$(printf '%s\n' "$bridge" | sed -n 2p)
 bridge=$(printf '%s\n' "$bridge" | sed -n 1p)
 python3 -c 'import sys
 v=tuple(int(p) for p in sys.argv[1].split(".")[:3])
-sys.exit(0 if v>=(0,3,0) else 1)' "$version" 2>/dev/null \
-  || die "a2a-mailbox plugin is older than 0.3.0; run: claude plugin update a2a-mailbox@a2a-local"
+sys.exit(0 if v>=(0,4,0) else 1)' "$version" 2>/dev/null \
+  || die "a2a-mailbox plugin is older than 0.4.0; run: claude plugin update a2a-mailbox@a2a-local"
 [ -f "$bridge" ] || die "bridge.py missing at $bridge"
 
 say "enrolling with $origin"

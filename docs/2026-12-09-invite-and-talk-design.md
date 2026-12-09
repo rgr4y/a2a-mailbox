@@ -10,6 +10,9 @@ One command on the host initialises the mailbox. It prints an invite URL and a s
 
 ## User flow
 
+**Fastest path:** in any Claude session with the plugin, run `/a2a-mailbox:setup`. The agent detects Docker, uv, Tailscale, SSH hosts and any existing server. It asks only what it can't decide (where to host, console yes or no, public address), runs the steps below for you, and ends with the invite URL and the join command (plan Task 10).
+
+
 1. **On the host, once:** `./init.sh https://lenny.tail018dd0.ts.net:8444`. It starts the stack (mailbox + console), creates the admin invite and prints:
    ```
    Invite (expires in 60 min, works once):

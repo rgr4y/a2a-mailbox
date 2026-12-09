@@ -14,10 +14,10 @@ STUB = '''#!/bin/sh
 case "$1 $2" in
   "plugin update"|"marketplace update") ;;
   "plugin install")
-    dest="$CLAUDE_CONFIG_DIR/plugins/cache/a2a-local/a2a-mailbox/0.3.0"
+    dest="$CLAUDE_CONFIG_DIR/plugins/cache/a2a-local/a2a-mailbox/0.4.0"
     mkdir -p "$dest" && cp -R "$STUB_PLUGIN/." "$dest/"
     printf '{"version":2,"plugins":{"a2a-mailbox@a2a-local":[{"scope":"user","installPath":"%s","version":"%s"}]}}' \\
-      "$dest" "${STUB_VERSION:-0.3.0}" > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json" ;;
+      "$dest" "${STUB_VERSION:-0.4.0}" > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json" ;;
 esac
 exit 0
 '''
@@ -87,10 +87,10 @@ class InstallTest(unittest.TestCase):
         with mailbox_server() as (root, token, origin, audit):
             code = invite(root,'one')
             before = list(audit)
-            done = self.run_install(f'{origin}/#{code}',STUB_VERSION='0.2.1')
+            done = self.run_install(f'{origin}/#{code}',STUB_VERSION='0.3.9')
             out = done.stdout+done.stderr
             self.assertEqual(done.returncode,1,out)
-            self.assertIn('older than 0.3.0',out)
+            self.assertIn('older than 0.4.0',out)
             self.assertIn('claude plugin update a2a-mailbox@a2a-local',out)
             self.assertNotIn(code,out)
             self.assertEqual(audit,before)

@@ -19,6 +19,8 @@ MAX_BODY = 32768
 ID = r'([A-Za-z0-9_-]{1,128})'
 ROUTES = [(method, re.compile(path), action, schema) for method,path,action,schema in (
     ('GET',r'/v1/session','session',None),
+    ('GET',r'/v1/peers','peers',None),
+    ('POST',r'/v1/invites','invite','InviteRequest'),
     ('GET',r'/v1/mailboxes','list',None),
     ('POST',r'/v1/mailboxes','open','Open'),
     ('GET',rf'/v1/mailboxes/{ID}/messages','read',None),
@@ -28,7 +30,7 @@ ROUTES = [(method, re.compile(path), action, schema) for method,path,action,sche
 )]
 SCHEMA = json.loads((Path(__file__).resolve().parent.parent / 'contract/v1/schema.json').read_bytes())
 VALIDATORS = {name: Draft202012Validator({**SCHEMA, '$ref': f'#/$defs/{name}'})
-              for name in ('PageQuery','Open','Send','Empty','Enroll')}
+              for name in ('PageQuery','Open','Send','Empty','Enroll','InviteRequest')}
 LOG = logging.getLogger('a2a.audit')
 
 
@@ -134,7 +136,27 @@ def log_failure(e):
     LOG.error('internal error %s\n%s',type(e).__name__,''.join(traceback.format_tb(e.__traceback__)))
 
 
-def application(store, *, clock=clock_ms, audit=log_event, audit_store=None):
+def mint_invite(db, caller, key, body, now, origin):
+    """Admin-only. The 201 body holds the plaintext code, so it is never stored for replay:
+    a reused Idempotency-Key, like a taken name, is a 409 conflict."""
+    if not origin:
+        raise delivery.Error(503,'unavailable')
+    name, label = body['name'], body.get('label',caller.agent)
+    if not all(identity.IDENTIFIER.fullmatch(x) for x in (name,label)):
+        raise invalid('identifier')
+    if (db.execute('SELECT 1 FROM invite_keys WHERE caller=? AND key=?',(caller.session,key)).fetchone()
+            or db.execute('SELECT 1 FROM logical_sessions WHERE id=?',(name,)).fetchone()):
+        raise delivery.Error(409,'conflict')
+    identity.register(db,identity.Identity(label,name),admin=body.get('admin',False))
+    db.execute('INSERT INTO invite_keys (caller, key) VALUES (?, ?)',(caller.session,key))
+    expires_at = now + identity.INVITE_TTL_MINUTES*60*1000
+    url = f'{origin}/#{identity.create_invite(db,name,expires_at)}'
+    return 201, {'session':name,'url':url,'join':identity.join_command(url),'expires_at':expires_at}
+
+
+def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, public_origin=None):
+    origin = (public_origin or '').rstrip('/')
+
     def handle(env, start_response):
         started = monotonic()
         at = clock()
@@ -190,6 +212,8 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None):
                         if caller is None:
                             raise delivery.Error(401,'unauthenticated')
                         now = clock()
+                        if action == 'invite' and not identity.is_admin(db,actor):
+                            raise delivery.Error(403,'forbidden')
                         if parse_error:
                             if target is not None and registry.get_active(db,actor,target,now) is None:
                                 raise delivery.missing()
@@ -199,10 +223,15 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None):
                                 cursor_seq = store.position(actor,action,target,args['after'])
                             except delivery.Error:
                                 pass
-                        elif schema is not None:
+                        elif schema is not None and action != 'invite':
                             existed = replay_exists(db,actor,action,target,message,args['key'])
                         if action == 'session':
-                            status, result = 200, {'session':caller.session,'agent':caller.agent}
+                            status, result = 200, {'session':caller.session,'agent':caller.agent,'admin':identity.is_admin(db,actor)}
+                        elif action == 'peers':
+                            status, result = 200, {'items':[{'session':s,'agent':a} for s,a in identity.list_peers(db,actor)]}
+                        elif action == 'invite':
+                            status, result = mint_invite(db,caller,args['key'],args['body'],now,origin)
+                            target = result['session']
                         else:
                             status, result = store.run(db,actor,action,now,mailbox=target,message=message,**args)
                         if action == 'open':

@@ -722,6 +722,26 @@ table.grants td.grant-cell {
   color: var(--bad);
 }
 
+/* ===== Invite machine ===== */
+.invite {
+  margin-bottom: var(--gap);
+}
+
+.invite .error {
+  margin-bottom: var(--gap);
+}
+
+.invite-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.invite-field input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* ===== Mailbox detail & messages ===== */
 .toolbar-note {
   color: var(--ink-dim);

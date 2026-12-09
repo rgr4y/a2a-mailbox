@@ -1,6 +1,10 @@
 from contextlib import closing
 from pathlib import Path
+import io
+import os
 import sqlite3
+from contextlib import redirect_stdout
+from unittest import mock
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -37,3 +41,62 @@ class OpsTest(unittest.TestCase):
                 self.assertEqual(identity.redeem_invite(db, code, 1000+60*60*1000-1)[0], 'laptop')
             with self.assertRaises(sqlite3.IntegrityError):
                 ops.invite(store, 'tester', 'laptop', 'https://x', now_ms=1000)
+
+    def test_invite_admin_flag_and_join_line(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = ops.bootstrap(root)
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {'A2A_STATE': directory}), \
+                 mock.patch('sys.argv', ['ops', 'invite', 'rob', 'master', 'https://x.example/', '--admin']), redirect_stdout(out):
+                ops.main()
+            url, join = out.getvalue().splitlines()
+            self.assertTrue(url.startswith('https://x.example/#'))
+            self.assertEqual(join, '/a2a-mailbox:join ' + url)
+            ops.invite(store, 'rob', 'plain', 'https://x.example', now_ms=1000)
+            with closing(registry.connect(store.path)) as db:
+                self.assertTrue(identity.is_admin(db, 'master'))
+                self.assertFalse(identity.is_admin(db, 'plain'))
+    def test_register_admin_flag_stored(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            with mock.patch.dict(os.environ, {'A2A_STATE': directory}):
+                for argv in (['register', '--admin', 'svc', 'console'], ['register', 'svc', 'plain']):
+                    with mock.patch('sys.argv', ['ops'] + argv):
+                        ops.main()
+            with closing(registry.connect(store.path)) as db:
+                self.assertTrue(identity.is_admin(db, 'console'))
+                self.assertFalse(identity.is_admin(db, 'plain'))
+
+    def test_register_and_invite_conflict_exit_3_with_exists(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            ops.register(store, 'rob', 'dup')
+            for argv in (['register', 'rob', 'dup'], ['invite', 'rob', 'dup', 'https://x.example']):
+                err = io.StringIO()
+                with mock.patch.dict(os.environ, {'A2A_STATE': directory}), \
+                     mock.patch('sys.argv', ['ops'] + argv), mock.patch('sys.stderr', err), \
+                     self.assertRaises(SystemExit) as raised:
+                    ops.main()
+                self.assertEqual(raised.exception.code, 3)
+                self.assertEqual(err.getvalue().strip(), 'exists')
+
+    def test_admin_promotes_existing_session_and_exit_4_when_unknown(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            ops.register(store, 'rob', 'laptop')
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {'A2A_STATE': directory}), \
+                 mock.patch('sys.argv', ['ops', 'admin', 'laptop']), redirect_stdout(out):
+                ops.main()
+            self.assertEqual(out.getvalue(), 'admin laptop\n')
+            with closing(registry.connect(store.path)) as db:
+                self.assertTrue(identity.is_admin(db, 'laptop'))
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, {'A2A_STATE': directory}), \
+                 mock.patch('sys.argv', ['ops', 'admin', 'ghost']), mock.patch('sys.stderr', err), \
+                 self.assertRaises(SystemExit) as raised:
+                ops.main()
+            self.assertEqual((raised.exception.code, err.getvalue().strip()), (4, 'unknown'))
+            with closing(registry.connect(store.path)) as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM logical_sessions WHERE id='ghost'").fetchone())

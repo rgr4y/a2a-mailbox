@@ -1,6 +1,6 @@
 {
   "name": "a2a-mailbox",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Opt-in agent mail over the A2A mailbox v1 API",
   "author": {
     "name": "Rob Vella",

@@ -1,13 +1,17 @@
 from contextlib import closing
 from http.client import HTTPConnection
 import json
+import logging
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 from wsgiref.simple_server import make_server, WSGIRequestHandler
 
-from a2a import delivery, http, identity, registry
+from a2a import audit, delivery, http, identity, registry
+
+ORIGIN = 'https://mail.example:8444/'
 
 
 class Quiet(WSGIRequestHandler):
@@ -24,20 +28,32 @@ class HttpTest(unittest.TestCase):
         self.store = store
         self.assertTrue(hasattr(http, 'application'), 'HTTP application not implemented')
         self.audit = []
-        self.server = make_server('127.0.0.1', 0, http.application(store, clock=lambda: 1000, audit=self.audit.append), handler_class=Quiet)
+        self.serve(public_origin=ORIGIN)
         with closing(registry.connect(store.path)) as db, db:
             for who in ('a','b','c'):
                 identity.register(db,identity.Identity(who,who))
             identity.allow_peer(db,'a','b')
             self.token = {who: identity.issue(db,who) for who in ('a','b','c')}
-        self.thread = Thread(target=self.server.serve_forever)
-        self.thread.start()
-        self.addCleanup(self.stop)
 
-    def stop(self):
-        self.server.shutdown()
-        self.thread.join()
-        self.server.server_close()
+    def serve(self, **options):
+        server = make_server('127.0.0.1', 0, http.application(self.store, clock=lambda: 1000, audit=self.audit.append, **options), handler_class=Quiet)
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        self.server = server
+        self.addCleanup(self.stop, server, thread)
+
+    def stop(self, server, thread):
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+    def make_admin(self, who='a'):
+        with closing(registry.connect(self.store.path)) as db, db:
+            db.execute('UPDATE logical_sessions SET admin=1 WHERE id=?',(who,))
+
+    def sessions(self):
+        with closing(registry.connect(self.store.path)) as db:
+            return [r[0] for r in db.execute('SELECT id FROM logical_sessions ORDER BY id')]
 
     def request(self, method, path, caller='a', *, key=None, body=None, media='application/json'):
         headers = {} if caller is None else {'Authorization': 'Bearer ' + self.token[caller]}
@@ -67,8 +83,30 @@ class HttpTest(unittest.TestCase):
             self.assertEqual(out.getheader('Content-Type'),'application/json')
             return out.status, json.loads(out.read())
 
+    def test_temporary_mailbox_lists_participants(self):
+        status, box = self.request('POST','/mailboxes',key='k1',body={'type':'temporary','participants':['c']})
+        self.assertEqual(status,201)
+        self.assertEqual(box['participants'],['a','c'])
+        status, out = self.request('GET','/mailboxes','c')
+        self.assertEqual(status,200)
+        self.assertEqual([m['participants'] for m in out['items']],[['a','c']])
+
+    def test_open_temporary_unknown_peer_is_not_found(self):
+        self.assertEqual(self.request('POST','/mailboxes',key='k1',body={'type':'temporary','participants':['nobody']}),
+                         (404,{'code':'not_found'}))
+        with closing(registry.connect(self.store.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM mailboxes WHERE type='temporary'").fetchone()[0],0)
+
+    def test_unapproved_peer_when_grants_required(self):
+        self.store.require_grants = True
+        self.assertEqual(self.request('POST','/mailboxes',key='k1',body={'type':'temporary','participants':['c']}),
+                         (403,{'code':'unapproved_peer'}))
+        self.assertEqual(self.request('POST','/mailboxes',key='k2',body={'type':'temporary','participants':['b']})[0],201)
+
     def test_session_reports_caller_identity(self):
-        self.assertEqual(self.request('GET','/session','b'),(200,{'session':'b','agent':'b'}))
+        self.assertEqual(self.request('GET','/session','b'),(200,{'session':'b','agent':'b','admin':False}))
+        self.make_admin('b')
+        self.assertEqual(self.request('GET','/session','b'),(200,{'session':'b','agent':'b','admin':True}))
         self.assertEqual(self.request('GET','/session',None),(401,{'code':'unauthenticated'}))
         self.assertEqual(self.audit[-2],{'actor':'b','action':'session','target':None,'outcome':'200'})
 
@@ -127,3 +165,103 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.request('POST',path,key='a',body=b' '*32769)[0],413)
         self.assertEqual(self.request('POST',path,key='a',body=b'{}',media='text/plain')[0],415)
         self.assertEqual(self.request('GET',path+'?after=a&after=b'),(400,{'code':'invalid_cursor'}))
+
+    def test_admin_can_invite_and_url_redeems(self):
+        self.make_admin()
+        status, out = self.request('POST','/invites',key='i1',body={'name':'laptop2'})
+        self.assertEqual(status,201)
+        self.assertEqual(set(out),{'session','url','join','expires_at'})
+        self.assertEqual(out['session'],'laptop2')
+        self.assertTrue(out['url'].startswith('https://mail.example:8444/#'))
+        self.assertEqual(out['join'],'/a2a-mailbox:join '+out['url'])
+        self.assertEqual(out['expires_at'],1000+60*60*1000)
+        status, enrolled = self.enroll({'code':out['url'].split('#',1)[1]})
+        self.assertEqual(status,200)
+        self.token['laptop2'] = enrolled['token']
+        self.assertEqual(self.request('GET','/session','laptop2'),(200,{'session':'laptop2','agent':'a','admin':False}))
+        status, out = self.request('POST','/invites',key='i2',body={'name':'boss2','label':'rob','admin':True})
+        self.assertEqual(status,201)
+        with closing(registry.connect(self.store.path)) as db:
+            self.assertTrue(identity.is_admin(db,'boss2'))
+            self.assertFalse(identity.is_admin(db,'laptop2'))
+            self.assertEqual(db.execute("SELECT agent FROM logical_sessions WHERE id='boss2'").fetchone()[0],'rob')
+
+    def test_non_admin_invite_forbidden_and_creates_nothing(self):
+        before = self.sessions()
+        self.assertEqual(self.request('POST','/invites','b',key='i1',body={'name':'x'}),(403,{'code':'forbidden'}))
+        self.assertEqual(self.request('POST','/invites','b',key='i2',body={'name':'x','admin':True}),(403,{'code':'forbidden'}))
+        self.assertEqual(self.request('POST','/invites','b',key='i3',body={'bogus':1}),(403,{'code':'forbidden'}))
+        self.assertEqual(self.request('POST','/invites',None,key='i4',body={'name':'x'}),(401,{'code':'unauthenticated'}))
+        self.assertEqual(self.sessions(),before)
+        with closing(registry.connect(self.store.path)) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM invites').fetchone()[0],0)
+
+    def test_invite_rejects_bad_input(self):
+        self.make_admin()
+        for body in ({}, {'name':'x\n'}, {'name':'x','label':'a b'}, {'name':'x','admin':'yes'}, {'name':'x','extra':1}):
+            self.assertEqual(self.request('POST','/invites',key='i1',body=body),(400,{'code':'invalid_request'}),body)
+        self.assertEqual(self.request('POST','/invites',body={'name':'x'}),(400,{'code':'invalid_request'}))
+        self.assertEqual(self.sessions(),['a','b','c'])
+
+    def test_invite_conflict_on_existing_name(self):
+        self.make_admin()
+        self.assertEqual(self.request('POST','/invites',key='i1',body={'name':'b'}),(409,{'code':'conflict'}))
+        self.assertEqual(self.request('POST','/invites',key='i2',body={'name':'new'})[0],201)
+        self.assertEqual(self.request('POST','/invites',key='i2',body={'name':'new'}),(409,{'code':'conflict'}))
+        self.assertEqual(self.request('POST','/invites',key='i2',body={'name':'other'}),(409,{'code':'conflict'}))
+        self.assertEqual(self.request('POST','/invites',key='i3',body={'name':'new'}),(409,{'code':'conflict'}))
+        self.assertEqual(self.sessions(),['a','b','c','new'])
+        with closing(registry.connect(self.store.path)) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM invites').fetchone()[0],1)
+        self.assertEqual(self.request('POST','/mailboxes',key='i2',body={'type':'temporary','participants':['b']})[0],201)
+
+    def test_invite_unavailable_without_public_origin(self):
+        self.make_admin()
+        for origin in (None, '', '/'):
+            self.serve(public_origin=origin)
+            self.assertEqual(self.request('POST','/invites',key='i1',body={'name':'x'}),(503,{'code':'unavailable'}))
+        self.assertEqual(self.request('POST','/invites','b',key='i1',body={'name':'x'}),(403,{'code':'forbidden'}))
+        self.assertEqual(self.sessions(),['a','b','c'])
+
+    def test_peers_lists_other_sessions_with_credentials(self):
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.register(db,identity.Identity('rob','e'))
+            identity.issue(db,'e')
+            self.token['e'] = identity.issue(db,'e')
+            identity.register(db,identity.Identity('rob','f'))
+            identity.revoke(db,identity.issue(db,'f'))
+            identity.register(db,identity.Identity('rob','g'))
+            identity.create_invite(db,'g',5000)
+        self.assertEqual(self.request('GET','/peers'),(200,{'items':[
+            {'session':'b','agent':'b'},{'session':'c','agent':'c'},{'session':'e','agent':'rob'}]}))
+        self.assertEqual(self.request('GET','/peers','e')[1]['items'][0],{'session':'a','agent':'a'})
+        self.assertEqual(self.request('GET','/peers',None),(401,{'code':'unauthenticated'}))
+        self.assertEqual(self.audit[-3],{'actor':'a','action':'peers','target':None,'outcome':'200'})
+
+    def test_invite_audit_has_no_code(self):
+        self.make_admin()
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        store = audit.AuditStore(Path(temp.name)/'audit.sqlite',level='full')
+        store.install()
+        self.serve(public_origin=ORIGIN,audit_store=store)
+        records = []
+        handler = logging.Handler(logging.DEBUG)
+        handler.emit = records.append
+        logger = logging.getLogger('a2a')
+        logger.addHandler(handler)
+        self.addCleanup(logger.removeHandler,handler)
+        status, out = self.request('POST','/invites',key='i1',body={'name':'laptop2'})
+        self.assertEqual(status,201)
+        self.request('POST','/invites',key='i1',body={'name':'laptop3'})
+        code = out['url'].split('#',1)[1]
+        self.assertEqual(self.audit[-2],{'actor':'a','action':'invite','target':'laptop2','outcome':'201'})
+        with closing(sqlite3.connect(store.path)) as db:
+            db.row_factory = sqlite3.Row
+            rows = [dict(r) for r in db.execute('SELECT * FROM requests ORDER BY seq')]
+        self.assertEqual([(r['action'],r['status'],r['result_id'],r['body']) for r in rows],
+                         [('invite',201,None,None),('invite',409,None,None)])
+        self.assertEqual(rows[0]['idempotency_key'],'i1')
+        for where in (json.dumps(rows), json.dumps(self.audit), repr([r.getMessage() for r in records])):
+            self.assertNotIn(code,where)
+            self.assertNotIn('mail.example',where)

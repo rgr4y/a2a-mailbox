@@ -6,6 +6,8 @@ from contextlib import closing
 import os
 from pathlib import Path
 from secrets import token_bytes
+import sqlite3
+import sys
 from tempfile import NamedTemporaryFile
 from time import time_ns
 
@@ -13,7 +15,8 @@ from . import delivery, identity, registry
 
 
 def load(root):
-    return delivery.Store(root / 'mail.sqlite', (root / 'cursor.key').read_bytes())
+    return delivery.Store(root / 'mail.sqlite', (root / 'cursor.key').read_bytes(),
+                          require_grants=os.environ.get('A2A_REQUIRE_GRANTS') == '1')
 
 
 def bootstrap(root):
@@ -33,17 +36,23 @@ def bootstrap(root):
     return store
 
 
-def register(store, agent, session):
+def register(store, agent, session, admin=False):
     with closing(registry.connect(store.path)) as db, db:
-        identity.register(db, identity.Identity(agent, session))
+        identity.register(db, identity.Identity(agent, session), admin=admin)
 
 
-def invite(store, agent, session, origin, ttl_minutes=60, now_ms=None):
+def invite(store, agent, session, origin, ttl_minutes=identity.INVITE_TTL_MINUTES, now_ms=None, admin=False):
     now_ms = time_ns()//1_000_000 if now_ms is None else now_ms
     with closing(registry.connect(store.path)) as db, db:
-        identity.register(db, identity.Identity(agent, session))
+        identity.register(db, identity.Identity(agent, session), admin=admin)
         code = identity.create_invite(db, session, now_ms+ttl_minutes*60*1000)
     return f"{origin.rstrip('/')}/#{code}"
+
+
+def promote(store, session):
+    """Make an existing session an admin; False if there is no such session."""
+    with closing(registry.connect(store.path)) as db, db:
+        return db.execute('UPDATE logical_sessions SET admin=1 WHERE id=?', (session,)).rowcount == 1
 
 
 def allow(store, owner, peer):
@@ -73,6 +82,11 @@ def revoke_file(store, path):
         identity.revoke(db, token)
 
 
+def exists():
+    print('exists',file=sys.stderr)
+    return 3
+
+
 def root_path():
     return Path(os.environ.get('A2A_STATE', '/state'))
 
@@ -82,14 +96,16 @@ def main():
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('init')
     for action, fields in (('register',('agent','session')),('allow',('owner','peer')),
-                           ('issue',('session','file')),('revoke',('file',))):
+                           ('issue',('session','file')),('revoke',('file',)),('admin',('session',))):
         command = commands.add_parser(action)
         for field in fields:
             command.add_argument(field,type=Path if field=='file' else str)
+    commands.choices['register'].add_argument('--admin',action='store_true')
     command = commands.add_parser('invite')
     for field in ('agent','session','origin'):
         command.add_argument(field)
-    command.add_argument('--ttl-minutes',type=int,default=60)
+    command.add_argument('--ttl-minutes',type=int,default=identity.INVITE_TTL_MINUTES)
+    command.add_argument('--admin',action='store_true')
     cfg = parser.parse_args()
     root = root_path()
     os.umask(0o077)
@@ -98,9 +114,22 @@ def main():
         return
     store = load(root)
     if cfg.action == 'register':
-        register(store,cfg.agent,cfg.session)
+        try:
+            register(store,cfg.agent,cfg.session,admin=cfg.admin)
+        except sqlite3.IntegrityError:
+            sys.exit(exists())
     elif cfg.action == 'invite':
-        print(invite(store,cfg.agent,cfg.session,cfg.origin,cfg.ttl_minutes))
+        try:
+            url = invite(store,cfg.agent,cfg.session,cfg.origin,cfg.ttl_minutes,admin=cfg.admin)
+        except sqlite3.IntegrityError:
+            sys.exit(exists())
+        print(url)
+        print(identity.join_command(url))
+    elif cfg.action == 'admin':
+        if not promote(store,cfg.session):
+            print('unknown',file=sys.stderr)
+            sys.exit(4)
+        print(f'admin {cfg.session}')
     elif cfg.action == 'allow':
         allow(store,cfg.owner,cfg.peer)
     elif cfg.action == 'issue':

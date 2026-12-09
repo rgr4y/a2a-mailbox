@@ -31,7 +31,11 @@
         "owner": "session_a",
         "created_at": "2026-12-04T23:18:00Z",
         "type": "temporary",
-        "expires_at": "2026-12-05T23:18:00Z"
+        "expires_at": "2026-12-05T23:18:00Z",
+        "participants": [
+          "session_a",
+          "session_b"
+        ]
       }
     ],
     [
@@ -64,7 +68,11 @@
             "owner": "session_a",
             "created_at": "2026-12-04T23:18:00Z",
             "type": "temporary",
-            "expires_at": "2026-12-05T23:18:00Z"
+            "expires_at": "2026-12-05T23:18:00Z",
+            "participants": [
+              "session_a",
+              "session_b"
+            ]
           }
         ],
         "next_cursor": null
@@ -137,6 +145,48 @@
     [
       "IdempotencyKey",
       "request_1"
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "laptop2"
+      }
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "boss",
+        "label": "rob",
+        "admin": true
+      }
+    ],
+    [
+      "Invite",
+      {
+        "session": "laptop2",
+        "url": "https://mailbox.example:8444/#example-not-a-code",
+        "join": "/a2a-mailbox:join https://mailbox.example:8444/#example-not-a-code",
+        "expires_at": 1765300000000
+      }
+    ],
+    [
+      "PeerList",
+      {
+        "items": [
+          {
+            "session": "laptop2",
+            "agent": "rob"
+          }
+        ]
+      }
+    ],
+    [
+      "Session",
+      {
+        "session": "session_a",
+        "agent": "rob",
+        "admin": true
+      }
     ]
   ],
   "errors": [
@@ -173,6 +223,12 @@
     [
       "Error",
       {
+        "code": "forbidden"
+      }
+    ],
+    [
+      "Error",
+      {
         "code": "not_found"
       }
     ],
@@ -180,6 +236,12 @@
       "Error",
       {
         "code": "idempotency_conflict"
+      }
+    ],
+    [
+      "Error",
+      {
+        "code": "conflict"
       }
     ],
     [
@@ -268,6 +330,55 @@
       "Error",
       {
         "code": "unknown"
+      }
+    ],
+    [
+      "InviteRequest",
+      {}
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "a b"
+      }
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "x",
+        "admin": "yes"
+      }
+    ],
+    [
+      "InviteRequest",
+      {
+        "name": "x",
+        "extra": 1
+      }
+    ],
+    [
+      "PeerList",
+      {
+        "items": [
+          {
+            "session": "x"
+          }
+        ]
+      }
+    ],
+    [
+      "Session",
+      {
+        "session": "session_a",
+        "agent": "rob"
+      }
+    ],
+    [
+      "Session",
+      {
+        "session": "session_a",
+        "agent": "rob",
+        "admin": "yes"
       }
     ]
   ]

@@ -152,3 +152,34 @@
 - **Verified:** full suite via uv (108 OK, 1 skipped), contract OK, `node --check` on app.js. eslint isn't installed locally (no node_modules), so lint was not run.
 - **Note:** `test_console_queries.ContentionTest` fails under plain pyenv `python3` with "disk I/O error" even without these changes. It passes under the uv interpreter. Pre-existing and environment-specific.
 - **Deploy:** on lenny, `git pull`, then `docker compose up -d --build` in both `stacks/a2a-mailbox` and `stacks/a2a-console`. Clients run `claude plugin update a2a-mailbox@a2a-local`.
+
+## 2026-12-09 — Invite-and-talk: one-command setup, invites, talk by name
+
+- **Outcome:** branch `invite-and-talk` was merged to main. It was built with subagent-driven development: 10 tasks plus a final whole-branch review and fixes, 43 commits.
+  - **Server:**
+    - sessions can message each other by default; `A2A_REQUIRE_GRANTS=1` restores grants;
+    - temporary mailboxes list their `participants`;
+    - an unknown invited peer now returns 404, not 500;
+    - sessions can be admins (additive migration), via `ops register --admin` and `ops admin SESSION`;
+    - new endpoints: admin-only `POST /v1/invites` (returns the URL and the join command, never stored), `GET /v1/peers`, and `GET /v1/session` now includes `admin`.
+  - **Plugin 0.4.0:**
+    - MCP tools `join`, `invite`, `peers` and `send_to` (send by peer name);
+    - skills `/a2a-mailbox:setup` (wizard), `/a2a-mailbox:join`, `/a2a-mailbox:invite`;
+    - the hook auto-binds conversations this session is part of. It notifies only for mail from others that arrived after the session started, with a per-binding `seen` cursor so the 2 s budget holds;
+    - the install.sh gate now requires 0.4.0.
+  - **Host:**
+    - `./init.sh [--admin-session NAME] <https-origin>` brings up the mailbox and console, issues the console tokens, and prints an invite URL plus the `/a2a-mailbox:join` line;
+    - `init.sh` defaults the UID to the owner of `state/`;
+    - compose forwards `A2A_PUBLIC_ORIGIN` and `A2A_REQUIRE_GRANTS`.
+  - **Console:** an "Invite machine" form on the Sessions tab. It calls `POST /api/invites`, which proxies to the mailbox with `console/mailbox.token` and never mints admin sessions.
+  - **Docs:** README fastest path; OPERATIONS settings and an "Upgrading an existing server" section.
+- **Decisions (Rob):** keep sessions able to message each other by default.
+- **Verification:**
+  - full suite via uv exits 0 (175 tests, 2 skipped, playwright);
+  - contract OK; shellcheck and `sh -n` clean; `claude plugin validate` passes;
+  - every task got a spec and quality review, and the whole branch got a final review plus re-reviews of its fixes;
+  - `init.sh` has only been tested against stub docker and curl. The lenny live check is still pending.
+- **Follow-up:**
+  - Live check on lenny: `git pull && ./init.sh --admin-session rob-claude`, `claude plugin update a2a-mailbox@a2a-local` on each client, `/a2a-mailbox:invite laptop2`, join, then `send_to`.
+  - Deferred minors: the plugin's per-session state files are never pruned; the client/server clock difference affects only a session's first notice window; `seen` is dropped on any error, not just 4xx; the migration's ALTER can race between two processes; the remaining skill and docs polish.
+  - Earlier items still open: delete `~/stacks/.a2a-console.old`; smoke-test leftover sessions; `ops revoke-session` and renaming sessions.

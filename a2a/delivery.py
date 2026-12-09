@@ -29,20 +29,23 @@ def timestamp(ms):
     return (epoch + timedelta(milliseconds=ms)).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
-def mailbox_json(box, *, original=False):
+def mailbox_json(box, *, original=False, participants=None):
     result = {'id':box.id,'type':box.type,'owner':box.owner,'created_at':timestamp(box.created_at)}
     if box.expires_at is not None:
         expiry = box.created_at + registry.DAY_MS if original else box.expires_at
         result['expires_at'] = timestamp(expiry)
+    if box.type == 'temporary':
+        result['participants'] = participants
     return result
 
 
 class Store:
-    def __init__(self, path, cursor_key):
+    def __init__(self, path, cursor_key, *, require_grants=False):
         if len(cursor_key) < 32:
             raise ValueError('cursor key must have at least 32 bytes')
         self.path = path
         self.cursor_key = cursor_key
+        self.require_grants = require_grants
 
     def install(self):
         db = registry.connect(self.path)
@@ -116,7 +119,7 @@ class Store:
         if action in ('list','read'):
             seq = self.position(caller, action, mailbox, after)
             if action == 'list':
-                pairs = [(box.seq,mailbox_json(box)) for box in registry.list_active(db,caller,now,seq)]
+                pairs = [(box.seq,mailbox_json(box,participants=registry.participants(db,box) if box.type == 'temporary' else None)) for box in registry.list_active(db,caller,now,seq)]
             else:
                 pairs = [(n, {'id':i,'sender':s,'created_at':timestamp(t), **json.loads(b)})
                          for n,i,s,t,b in db.execute('''SELECT seq,id,sender,created_at,body FROM messages
@@ -176,13 +179,15 @@ class Store:
         else:
             try:
                 box = (registry.open_sticky(db,caller,now) if body['type'] == 'sticky' else
-                       registry.open_temporary(db,caller,peers,now))
+                       registry.open_temporary(db,caller,peers,now,require_grants=self.require_grants))
+            except registry.UnknownPeer:
+                raise missing() from None
             except registry.UnapprovedPeer:
                 raise Error(403, 'unapproved_peer') from None
             except ValueError:
                 raise Error(400, 'invalid_request') from None
             db.execute('INSERT INTO create_keys VALUES (?,?,?,?)',(caller,key,box.id,fingerprint))
-        return (201 if box.type == 'temporary' else 200), mailbox_json(box,original=True)
+        return (201 if box.type == 'temporary' else 200), mailbox_json(box,original=True,participants=registry.participants(db,box) if box.type == 'temporary' else None)
 
     def prune(self, now):
         db = registry.connect(self.path)

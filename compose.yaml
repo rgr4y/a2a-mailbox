@@ -11,6 +11,9 @@ services:
         target: /state
         bind:
           create_host_path: false
+    environment:
+      A2A_PUBLIC_ORIGIN: "${A2A_PUBLIC_ORIGIN:-}"
+      A2A_REQUIRE_GRANTS: "${A2A_REQUIRE_GRANTS:-}"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=8m
@@ -49,6 +52,7 @@ services:
       A2A_CONSOLE_TRUST_TAILSCALE_HEADERS: "${A2A_CONSOLE_TRUST_TAILSCALE_HEADERS:-0}"
       A2A_CONSOLE_SEARCH_WINDOW: "${A2A_CONSOLE_SEARCH_WINDOW:-5000}"
       A2A_CONSOLE_QUERY_TIMEOUT_MS: "${A2A_CONSOLE_QUERY_TIMEOUT_MS:-150}"
+      A2A_CONSOLE_MAILBOX_URL: http://mailbox:8091
       A2A_AUDIT_LEVEL: "${A2A_AUDIT_LEVEL:-full}"
     command:
       - gunicorn
