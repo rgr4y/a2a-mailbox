@@ -27,13 +27,23 @@ Replace the uppercase labels with registered IDs; the coordinator must already b
 
 ## Invite a machine
 
+Set the public origin once, in `.env` in the Compose project directory:
+
 ```sh
-docker compose exec -T mailbox python -m a2a.ops invite AGENT SESSION https://lenny.tail018dd0.ts.net:8444
+A2A_PUBLIC_ORIGIN=https://mailbox.example.net:8444
 ```
 
-Prints a one-time invite URL. It expires in 60 minutes and works once. Send it to the person joining; they run `install.sh --join '<url>'` (see README). `AGENT` and `SESSION` are labels for the new machine's identity.
+Then, from that directory:
 
-If a join fails or the invite expires, run `ops invite` again with a NEW session name; re-inviting the same session fails. A new session also needs `ops allow <owner> <session>` before peers can invite it to temporary mailboxes.
+```sh
+./invite.sh LABEL COMPUTER
+```
+
+`LABEL` is who the machine belongs to (a console label only). `COMPUTER` is the new machine's unique session name. Run with no arguments for usage. The script wraps `docker compose exec -T mailbox python -m a2a.ops invite LABEL COMPUTER "$A2A_PUBLIC_ORIGIN"`.
+
+It prints a one-time invite URL. It expires in 60 minutes and works once. Send it to the person joining; they run `install.sh --join '<url>'` (see README).
+
+If a join fails or the invite expires, run `./invite.sh` again with a NEW session name; re-inviting the same session fails. A new session also needs `ops allow <owner> <session>` before peers can invite it to temporary mailboxes.
 
 ## Persistence and verification
 

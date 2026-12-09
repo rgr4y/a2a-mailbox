@@ -135,3 +135,9 @@
   - `ops revoke-session SESSION`: today a joined machine's token can only be revoked with SQL. Needed before inviting anyone outside the trusted LAN.
   - Allow re-inviting a session that has no live credential (today an expired invite forces a new session name).
   - Validate ORIGIN in `ops invite`.
+
+## 2026-12-09 — invite.sh wrapper
+
+- **Outcome:** `./invite.sh LABEL COMPUTER` replaces the long `docker compose exec … a2a.ops invite` command. It prints usage (exit 2) when arguments are missing, and reads the origin from `A2A_PUBLIC_ORIGIN` in the environment or in `.env` next to the script. `.env` is now git-ignored. OPERATIONS.md updated.
+- **Verified:** `sh -n`, shellcheck, and a stub `docker` covering no args, no origin, origin from the environment, and origin from `.env`. Not run on lenny.
+- **Follow-up:** on lenny, `git pull` in `~/stacks/a2a-mailbox`, then add `A2A_PUBLIC_ORIGIN=https://lenny.tail018dd0.ts.net:8444` to `.env`.
