@@ -220,7 +220,8 @@ def hook_sessions(session_id):
     Codex starts plugin hooks without the MCP server's environment, so profile sessions are found
     by the state file the MCP bridge created for this session ID under each profile. A session with
     no state anywhere falls back to a configured default profile, so a freshly joined machine hears
-    from its peers; never alongside another match, whose profile is the one its MCP bridge uses.
+    from its peers; never alongside another match, whose profile is the one its MCP bridge uses,
+    and never on a machine with any other profile, since its sessions may use that one instead.
     """
     sessions = []
     claude = claude_session()
@@ -234,9 +235,14 @@ def hook_sessions(session_id):
     default = profile_session('default',session_id)
     if (default is not None and not sessions and (claude is None or claude.profile != session_id)
             and config_path('default').is_file()
-            and config_path('default').with_suffix('.token').is_file()):
+            and config_path('default').with_suffix('.token').is_file() and only_default_profile()):
         sessions.append(default)
     return sessions
+
+
+def only_default_profile():
+    return not any(path.suffix == '.json' and path.stem != 'default' and PROFILE.fullmatch(path.stem)
+                   for path in config_path('default').parent.iterdir())
 
 
 def discover(client, session, deadline):
@@ -279,14 +285,15 @@ def hook(event):
     name = event.get('hook_event_name')
     if name not in EVENTS:
         return None
-    deadline = monotonic()+2
+    start = monotonic()
+    deadline = start+2
     for session in hook_sessions(event.get('session_id')):
         try:
             client = Client(session.profile)
         except Problem:
             continue
         try:
-            discover(client,session,deadline)
+            discover(client,session,min(deadline,start+1))  # leaves the doorbell about 1 s
         except (Problem,sqlite3.Error,ValueError,TypeError,AttributeError,KeyError,OSError):
             pass  # discovery is best effort; the doorbell below still runs
         bound = bindings(session)

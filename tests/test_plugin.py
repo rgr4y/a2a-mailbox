@@ -563,3 +563,41 @@ class PluginTest(unittest.TestCase):
             self.assertNotIn(sent['mailbox'],bell)
             self.assertEqual(self.mcp(env,b,'bound')['mailboxes'],[sent['mailbox']])
             self.assertEqual(self.ring(env,str(uuid4()).upper()),'')
+
+    def test_hook_no_default_fallback_when_other_profile_configured(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            env, b = self.machine(root,'b',origin,self.peer_token(root)), str(uuid4())
+            write_profile(root / 'b/config','work',origin,token)
+            self.tool(root,'send_to',peer='laptop2',key='k1',text='hi')
+            before = len(audit)
+            self.assertEqual(self.ring(env,b),'')
+            self.assertEqual(len(audit),before)
+            self.assertFalse((root / 'b/state/profiles/default' / f'{b}.sqlite').exists())
+
+    def test_hook_caps_discovery_at_one_second(self):
+        spec = importlib.util.spec_from_file_location('bridge_cap',PLUGIN)
+        bridge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bridge)
+        clock, calls = [100.0], []
+
+        def call(self, method, suffix='', *, after=None, timeout=3, base='/v1/mailboxes', **_):
+            calls.append((base+suffix,round(clock[0]-100,2),timeout))
+            clock[0] += 0.3
+            if base == '/v1/session':
+                return {'session':'test'}
+            if suffix:
+                return {'items':[{'id':'m'}]}
+            n = int(after or 0)+1  # endless pages, each naming one new conversation
+            return {'items':[{'id':f'box{n}','type':'temporary','participants':['other','test']}],'next_cursor':str(n)}
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_profile(root / 'config','default','http://127.0.0.1:9','A'*43)
+            env = {'A2A_CONFIG_DIR':str(root/'config'),'A2A_STATE_DIR':str(root/'state'),'A2A_ALLOW_LOOPBACK_TEST':'1'}
+            with mock.patch.dict(os.environ,env), mock.patch.object(bridge,'monotonic',lambda: clock[0]), \
+                    mock.patch.object(bridge.Client,'call',call):
+                self.assertIn('waiting',bridge.hook({'session_id':str(uuid4()),'hook_event_name':'UserPromptSubmit'})
+                              ['hookSpecificOutput']['additionalContext'])
+        discovery = [c for c in calls if not c[0].endswith('/messages')]
+        self.assertTrue(all(at < 1 and timeout <= 0.65 for _, at, timeout in discovery),discovery)
+        self.assertEqual(calls[len(discovery)][0],'/v1/mailboxes/box1/messages')
