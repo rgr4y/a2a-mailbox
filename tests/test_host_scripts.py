@@ -130,6 +130,22 @@ class HostScriptTest(unittest.TestCase):
         self.assertIn('invite --admin rob master-2 https://mb.example:8444', invites[1])
         self.assertIn('Invite (expires in 60 min', res.stdout)
 
+    def test_init_defaults_uid_gid_to_state_owner(self):
+        # GNU stat answers -c; BSD/macOS stat rejects it and answers -f.
+        for flag in ('-c', '-f'):
+            (self.bin / 'stat').write_text(f'#!/bin/sh\n[ "$1" = {flag} ] || exit 1\necho "1234 5678"\n')
+            (self.bin / 'stat').chmod(0o755)
+            (self.work / '.env').unlink(missing_ok=True)
+            res = self.run_script('init.sh', 'https://mb.example:8444')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            env = (self.work / '.env').read_text()
+            self.assertIn('A2A_UID=1234\n', env, flag)
+            self.assertIn('A2A_GID=5678\n', env, flag)
+            self.assertEqual(res.stderr.count('owner of state/'), 1, res.stderr)
+        res = self.run_script('init.sh')  # .env already has them: kept, no notice
+        self.assertIn('A2A_UID=1234\n', (self.work / '.env').read_text())
+        self.assertNotIn('owner of state/', res.stderr)
+
     def test_init_admin_session_promotes_instead_of_inviting(self):
         res = self.run_script('init.sh', '--admin-session', 'laptop', 'https://mb.example:8444')
         self.assertEqual(res.returncode, 0, res.stderr)

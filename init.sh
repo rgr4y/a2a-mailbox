@@ -60,8 +60,17 @@ label=${USER:-$(id -un)}
 say "[1/6] configuring .env (origin $origin)"
 env_set A2A_PUBLIC_ORIGIN "$origin"
 [ -n "$(env_get COMPOSE_PROFILES)" ] || env_set COMPOSE_PROFILES console
-[ -n "$(env_get A2A_UID)" ] || env_set A2A_UID "$(id -u)"
-[ -n "$(env_get A2A_GID)" ] || env_set A2A_GID "$(id -g)"
+uid=$(id -u) gid=$(id -g)
+if [ -d state ] && { [ -z "$(env_get A2A_UID)" ] || [ -z "$(env_get A2A_GID)" ]; }; then
+  # An existing server: keep running as whoever owns its data. GNU stat -c, else BSD stat -f.
+  owner=$(stat -c '%u %g' state 2>/dev/null || stat -f '%u %g' state 2>/dev/null || true)
+  case $owner in
+    *[!0-9\ ]*|'') ;;
+    *) uid=${owner% *} gid=${owner#* }; say "      A2A_UID/A2A_GID default to the owner of state/ ($uid:$gid)" ;;
+  esac
+fi
+[ -n "$(env_get A2A_UID)" ] || env_set A2A_UID "$uid"
+[ -n "$(env_get A2A_GID)" ] || env_set A2A_GID "$gid"
 console_url=http://127.0.0.1:8092/
 case $origin in
   *:8444) console_url="${origin%:8444}:8445/"; [ -n "$(env_get A2A_CONSOLE_ORIGIN)" ] || env_set A2A_CONSOLE_ORIGIN "${console_url%/}" ;;
