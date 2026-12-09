@@ -33,7 +33,11 @@ if [ "${1:-}" = --admin-session ]; then
   [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage
   admin_session=$2
   shift 2
-  printf '%s\n' "$admin_session" | grep -Eqx '[A-Za-z0-9_-]{1,128}' || { echo "init.sh: SESSION must match [A-Za-z0-9_-]{1,128}" >&2; usage; }
+  case $admin_session in
+    ''|*[!A-Za-z0-9_-]*) bad=1 ;;
+    *) bad=$(( ${#admin_session} > 128 )) ;;
+  esac
+  [ "$bad" -eq 0 ] || { echo "init.sh: SESSION must match [A-Za-z0-9_-]{1,128}" >&2; usage; }
 fi
 [ "$#" -le 2 ] || usage
 cd "$(dirname "$0")"

@@ -193,7 +193,8 @@ class HostScriptTest(unittest.TestCase):
         self.assertEqual(res.stdout, '')
 
     def test_init_admin_session_rejects_bad_usage(self):
-        for args in (['--admin-session'], ['--admin-session', 'bad name'], ['--admin-session', 'x', 'https://a.example', 'extra']):
+        for args in (['--admin-session'], ['--admin-session', 'bad name'], ['--admin-session', 'x', 'https://a.example', 'extra'],
+                     ['--admin-session', 'good\nname', 'https://a.example'], ['--admin-session', 'a' * 129, 'https://a.example']):
             res = self.run_script('init.sh', *args)
             self.assertNotEqual(res.returncode, 0, args)
             self.assertIn('usage', res.stderr, args)
