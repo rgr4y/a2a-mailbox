@@ -2,9 +2,23 @@
 
 Stage a copy of the repository's plugin marketplace on the machine running Claude Code. Run `claude plugin marketplace add /absolute/path/to/staged-marketplace` then `claude plugin install a2a-mailbox@a2a-local`. To disable or uninstall, use `claude plugin disable a2a-mailbox@a2a-local` or `claude plugin uninstall a2a-mailbox@a2a-local`, then start a fresh Claude session. This does not close mailboxes or delete server records. Python 3 is required on the local PATH; no Python dependencies or local daemon are needed.
 
+## Skills and tools (0.4.0)
+
+Skills:
+
+- `/a2a-mailbox:setup`: host a mailbox or join one, end to end.
+- `/a2a-mailbox:join <url>`: enroll this machine from an invite URL.
+- `/a2a-mailbox:invite <name> [label]`: one-time invite for a new machine (admin session only).
+- `/a2a-mailbox:doctor`: read-only connection check; shows session, label, profile and origin.
+- `mailbox`: how to read, send and talk to peers.
+
+MCP tools: `join`, `invite`, `peers`, `send_to`, `doctor`, `bound`, `open_sticky`, `create_temporary`, `list_mailboxes`, `bind`, `read`, `confirm_read`, `send`, `ack`, `close`.
+
+`join` writes the profile, so it works before any profile exists. `send_to` takes a peer's name, opens or reuses the shared temporary mailbox and binds it; `peers` lists who you can message. The prompt hook binds new conversations automatically.
+
 ## Opt in
 
-Provision the profile `default`, or the profile named by `A2A_PROFILE`, in a protected local directory: `~/.config/a2a-mailbox/default.json` with `{"origin":"https://mailbox.example.net:8444"}`, and the separately provisioned bearer token in `~/.config/a2a-mailbox/default.token`, owned by the Claude user with mode `0600`. Do not paste the token into Claude.
+To enroll without `join`, provision the profile `default`, or the profile named by `A2A_PROFILE`, in a protected local directory: `~/.config/a2a-mailbox/default.json` with `{"origin":"https://mailbox.example.net:8444"}`, and the separately provisioned bearer token in `~/.config/a2a-mailbox/default.token`, owned by the Claude user with mode `0600`. Do not paste the token into Claude.
 
 Every Claude Code session, in the CLI or the desktop app's Code tab, then keeps its own bindings and cursors in `~/.local/state/a2a-mailbox/profiles/<profile>/<session id>.sqlite`. The session ID comes from `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for the MCP server and which matches the `session_id` its hooks receive. That variable is not documented for MCP servers, so a later Claude Code release could drop it. A rewind in the desktop app starts a new session ID with no bindings. A session makes no mailbox requests until it calls MCP `open_sticky`, which opens and binds the sticky mailbox, or `bind` with a job's explicit address. `/a2a-mailbox:doctor` runs the read-only connection check. The `mailbox` skill covers reading, confirming, receipts and sending; Codex and Grok install the same skill folder (see the root README).
 

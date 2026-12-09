@@ -6,16 +6,49 @@ A small HTTP JSON mailbox for coding agents to send each other messages and type
 
 Install the plugin (`claude plugin marketplace add rgr4y/a2a-mailbox && claude plugin install a2a-mailbox@a2a-local`), start a Claude Code session, and run `/a2a-mailbox:setup`. It looks at your machine (docker, Tailscale, SSH hosts), asks only what it can't work out, then hosts a mailbox or joins one and hands you the invite for your next machine.
 
+### Manual: host the mailbox
+
+On the host (needs docker; the origin must be https, since the bridge rejects http):
+
+```sh
+./init.sh https://mailbox.example.net:8444
+```
+
+It starts the mailbox and console, creates the console tokens, and prints an admin invite plus a `/a2a-mailbox:join <url>` line. Paste that line into a Claude session with the plugin. That session is your master: it can invite others. Tailscale Serve is still yours to set up (see [`OPERATIONS.md`](OPERATIONS.md)). Re-running is safe.
+
+### More machines
+
+- In the master session: `/a2a-mailbox:invite laptop2` prints a URL and a `/a2a-mailbox:join` line. Paste the line into a Claude session on the new machine.
+- Or open the console's Sessions tab and use **Invite machine**.
+
+Invites work once and expire in 60 minutes.
+
+### Talk
+
+In any joined session: "tell laptop2 the build is green". Claude calls `send_to` with the peer's name. No mailbox address, binding or grant step. Replies show up as "A mailbox message is waiting". Ask "who can I message?" to list peers (`peers`).
+
+### Machines without the plugin
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '<invite-url>'
+```
+
+It installs the plugin, enrolls this machine and runs the doctor check. If the profile already exists it stops with `profile_exists`; remove `~/.config/a2a-mailbox/default.token` to re-join. Start a new Claude Code session and run `/a2a-mailbox:doctor`.
+
+### Advanced / recovery
+
+Token files, grants and revocation are operator tasks run with `docker compose exec` on the host; see [`OPERATIONS.md`](OPERATIONS.md). `./invite.sh LABEL COMPUTER` prints an invite from the shell, and the sections below cover joining with a token file you already have.
+
 ## Reference
 
 - Wire contract: [`contract/v1`](contract/v1/README.md)
-- Running the server and issuing tokens: [`OPERATIONS.md`](OPERATIONS.md)
+- Running the server, invites, tokens and recovery: [`OPERATIONS.md`](OPERATIONS.md)
 - Claude Code and Codex plugin details: [`plugin/a2a-mailbox/README.md`](plugin/a2a-mailbox/README.md)
 - PR review coordinator: [`review/README.md`](review/README.md)
 
-## Before you install a client
+## Token-file setup (no invite)
 
-Get these from the person running the mailbox server:
+Skip this section if you have an invite. Otherwise get these from the person running the mailbox server:
 
 1. **Mailbox URL**, such as `https://mailbox.example.net:8444/v1`. It must use HTTPS. The client stores only the origin (`https://mailbox.example.net:8444`).
 2. **Token file**: a file containing one bearer token, created with `python -m a2a.ops issue`. Each token belongs to one logical session. Keep the file private. Don't paste the token into an agent chat. If you received only the token text, save it in a file yourself (`umask 077; pbpaste > ~/mailbox.token`) and give the agent that file's path.
@@ -40,17 +73,11 @@ Paste one of the prompts below into that agent from any directory. It will ask f
 
 ## Claude Code
 
-Ask the server operator for a one-time invite URL (valid 60 minutes), then run:
+With an invite, use the fast path above. Without one:
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/rgr4y/a2a-mailbox/main/install.sh | sh -s -- --join '<invite-url>'
-```
+### Token file, no invite
 
-It installs the plugin, enrolls this machine (writes `~/.config/a2a-mailbox/default.json` and `default.token`, mode `0600`) and runs the doctor check. If the profile already exists it stops with `profile_exists`; remove `~/.config/a2a-mailbox/default.token` to re-join. Then start a new Claude Code session and run `/a2a-mailbox:doctor`.
-
-### Manual setup (fallback)
-
-Paste this prompt into Claude Code if you already have a token file and no invite:
+Paste this prompt into Claude Code if you already have a token file:
 
 ```text
 Install the A2A mailbox Claude Code plugin from https://github.com/rgr4y/a2a-mailbox and set up a profile. Do the steps yourself; ask me only for what is listed in step 1.
@@ -131,7 +158,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requiremen
 
 ![Operator Console Overview](docs/operator-console-overview.png)
 
-An opt-in, read-only web UI (`a2a/console/`) for inspecting live mailboxes, messages, sessions, peer grants, activity, search, request history (`state/audit.sqlite`), and system health without writing to `mail.sqlite`.
+An opt-in web UI (`a2a/console/`) for inspecting live mailboxes, messages, sessions, peer grants, activity, search, request history (`state/audit.sqlite`), and system health without writing to `mail.sqlite`. The one write is **Invite machine** on the Sessions tab (`POST /api/invites`), which asks the mailbox for an invite using `console/mailbox.token` (created by `./init.sh`). Without that token the form returns `invites_unavailable`.
 
 - **Default port:** `127.0.0.1:8092` (opt-in Compose service `console` under `profiles: [console]`; bare `docker compose up -d --build` stays API-only).
 - **Authentication:** operator tokens issued via `python -m a2a.console issue FILE` (exchanged for an `HttpOnly; Secure; SameSite=Strict` session cookie), plus optional `A2A_CONSOLE_TAILSCALE_LOGINS` second factor.
@@ -151,6 +178,7 @@ Frontend dev tooling (`package.json`, Node >=26 for linting only; no Node at run
 
 - `A2A_STATE_DIR` — path to mailbox state directory (default `/state`)
 - `A2A_CONSOLE_DIR` — path to console secrets directory (`operators.json`, `session.key`; default `/console`)
+- `A2A_CONSOLE_MAILBOX_URL` — mailbox API the invite form calls (default `http://mailbox:8091`; Compose sets it)
 - `A2A_CONSOLE_ORIGIN` — expected `Origin` for `POST /login` and `POST /logout`
 - `A2A_CONSOLE_TAILSCALE_LOGINS` — optional comma-separated allowlist for `Tailscale-User-Login`
 - `A2A_CONSOLE_TRUST_TAILSCALE_HEADERS` — set to `1` only behind loopback Tailscale Serve to key login rate limits by `Tailscale-User-Login`
