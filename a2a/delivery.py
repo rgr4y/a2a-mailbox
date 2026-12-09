@@ -198,3 +198,64 @@ class Store:
                     AND (closed_at IS NOT NULL OR expires_at<=?)''', (now,)).rowcount
         finally:
             db.close()
+
+
+# ---- Session pruning (admin) -------------------------------------------------------------------
+# A session is dead once it holds no unrevoked credential and no pending invite (unused and
+# unexpired at :now). A just-invited session is alive; one whose invite lapsed unused is dead.
+
+DEAD = '''NOT EXISTS (SELECT 1 FROM credentials c WHERE c.session_id = s.id AND c.revoked = 0)
+    AND NOT EXISTS (SELECT 1 FROM invites i WHERE i.session_id = s.id AND i.used_at IS NULL AND i.expires_at > :now)'''
+
+
+def is_dead(db, session, now):
+    return db.execute(f'SELECT 1 FROM logical_sessions s WHERE s.id=:id AND {DEAD}',
+                      {'id': session, 'now': now}).fetchone() is not None
+
+
+def dead_sessions(db, now, exclude=None):
+    return [r[0] for r in db.execute(f'SELECT s.id FROM logical_sessions s WHERE {DEAD} AND s.id IS NOT :ex ORDER BY s.id',
+                                     {'now': now, 'ex': exclude})]
+
+
+def delete_session(db, session):
+    """Delete a session and every row that references it. The caller holds BEGIN IMMEDIATE.
+
+    messages.sender and receipts.caller are foreign keys, so the session's messages in other
+    sessions' mailboxes go too, with their receipts and the ack results that point at them.
+    Mailboxes it owns go with everything in them, other participants' messages included."""
+    if not db.in_transaction:
+        raise RuntimeError('session deletion requires a transaction')
+    sent = 'SELECT id FROM messages WHERE sender=:s'
+    for statement in (
+        "DELETE FROM mailboxes WHERE owner=:s",  # cascades messages, receipts, participants, write_results
+        f"DELETE FROM write_results WHERE action='ack' AND target IN ({sent})",  # no FK on target
+        "DELETE FROM write_results WHERE caller=:s",
+        "DELETE FROM receipts WHERE caller=:s",
+        "DELETE FROM messages WHERE sender=:s",  # cascades others' receipts on them
+        "DELETE FROM participants WHERE session=:s",
+        "DELETE FROM create_keys WHERE caller=:s",
+        "DELETE FROM invite_keys WHERE caller=:s",
+        "DELETE FROM invites WHERE session_id=:s",
+        "DELETE FROM approved_peers WHERE owner_id=:s OR peer_id=:s",
+        "DELETE FROM credentials WHERE session_id=:s",
+    ):
+        db.execute(statement, {'s': session})
+    return db.execute('DELETE FROM logical_sessions WHERE id=:s', {'s': session}).rowcount == 1
+
+
+def flush(db):
+    """Delete every row of every table in the mail DB, schema kept. The caller holds BEGIN IMMEDIATE.
+    Tables come from sqlite_master so future ones are covered. Foreign keys are checked at commit,
+    when every table is empty, so the delete order does not matter. Returns the counts before.
+    SQLite's own sqlite_* tables are kept on purpose: sqlite_sequence keeps the AUTOINCREMENT
+    high-water marks, so a seq is never reused under the same cursor key."""
+    if not db.in_transaction:
+        raise RuntimeError('flush requires a transaction')
+    counts = {name: db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+              for name, table in (('sessions', 'logical_sessions'), ('mailboxes', 'mailboxes'), ('messages', 'messages'))}
+    db.execute('PRAGMA defer_foreign_keys = ON')
+    tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")]
+    for table in tables:
+        db.execute(f'DELETE FROM "{table}"')
+    return counts

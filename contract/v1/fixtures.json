@@ -77,6 +77,30 @@
         ],
         "next_cursor": null
       }
+    ],
+    [
+      "PruneResult",
+      {
+        "pruned": [
+          "old-laptop",
+          "retired_ci"
+        ]
+      }
+    ],
+    [
+      "FlushRequest",
+      {
+        "confirm": "FLUSH"
+      }
+    ],
+    [
+      "FlushResult",
+      {
+        "flushed": true,
+        "sessions": 4,
+        "mailboxes": 1,
+        "messages": 12
+      }
     ]
   ],
   "review": [
@@ -253,6 +277,12 @@
     [
       "Error",
       {
+        "code": "session_active"
+      }
+    ],
+    [
+      "Error",
+      {
         "code": "payload_too_large"
       }
     ],
@@ -379,6 +409,33 @@
         "session": "session_a",
         "agent": "rob",
         "admin": "yes"
+      }
+    ],
+    [
+      "PruneResult",
+      {
+        "pruned": [
+          "bad id"
+        ]
+      }
+    ],
+    [
+      "FlushRequest",
+      {
+        "confirm": "flush"
+      }
+    ],
+    [
+      "FlushRequest",
+      {}
+    ],
+    [
+      "FlushResult",
+      {
+        "flushed": false,
+        "sessions": 0,
+        "mailboxes": 0,
+        "messages": 0
       }
     ]
   ]

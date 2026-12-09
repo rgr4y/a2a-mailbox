@@ -2,7 +2,7 @@
 
 (function () {
   const STORAGE_KEY = "a2a_console_prefs_v1";
-  const PAGES = ["overview", "mailbox", "sessions", "activity", "search", "requests", "system"];
+  const PAGES = ["mailbox", "sessions", "activity", "search", "requests", "system"];
   const MAX_PAYLOAD_DEPTH = 8;
   const MAX_PAYLOAD_CHARS = 16384;
 
@@ -18,7 +18,7 @@
 
   const state = {
     authed: false,
-    page: "overview",
+    page: "mailbox",
     mailboxId: null,
     mailboxListCursor: null,
     mailboxListPages: 1,
@@ -30,6 +30,8 @@
     pendingG: false,
     pendingGTimer: null,
     selectedRowIdx: -1,
+    dead: { count: 0, ids: [] },
+    pruneTarget: null,
     prefs: Object.assign({}, DEFAULT_PREFS),
   };
 
@@ -61,6 +63,54 @@
     frag.querySelector("dd").textContent = value;
     dl.appendChild(frag);
   }
+
+  function appendKvNode(dl, key, node) {
+    const frag = cloneTemplate("tpl-kv");
+    frag.querySelector("dt").textContent = key;
+    frag.querySelector("dd").appendChild(node);
+    dl.appendChild(frag);
+  }
+
+  // ---- ID links: every session or mailbox ID shown is a link ------------------
+
+  function sessionHref(id) {
+    return "#/activity?session=" + encodeURIComponent(id);
+  }
+
+  function sessionLink(id, text) {
+    const a = cloneTemplate("tpl-session-link").querySelector("a");
+    a.textContent = text || id;
+    a.title = id;
+    a.href = sessionHref(id);
+    return a;
+  }
+
+  function mailboxLink(id, text) {
+    const a = cloneTemplate("tpl-mailbox-id-link").querySelector("a");
+    a.textContent = text || shortId(id);
+    a.title = id;
+    a.href = "#/mailbox/" + encodeURIComponent(id);
+    return a;
+  }
+
+  // Fills node with links for ids, comma separated, or "--" when there are none.
+  function fillSessionLinks(node, ids) {
+    clearNode(node);
+    if (ids.length === 0) {
+      node.textContent = "--";
+      return;
+    }
+    ids.forEach(function (id, i) {
+      if (i > 0) {
+        node.append(", ");
+      }
+      node.appendChild(sessionLink(id));
+    });
+  }
+
+  // Audit targets: a session for these actions, a mailbox for the mailbox routes.
+  const SESSION_TARGETS = ["invite", "enroll", "prune_session"];
+  const MAILBOX_TARGETS = ["open", "read", "send", "ack", "close"];
 
   function appendNotice(container, title, text) {
     const frag = cloneTemplate("tpl-notice");
@@ -454,7 +504,7 @@
     const names = (box.participants || []).map(function (p) {
       return p.session;
     });
-    frag.querySelector(".mailbox-participants").textContent = names.join(", ") || "--";
+    fillSessionLinks(frag.querySelector(".mailbox-participants"), names);
     frag.querySelector(".mailbox-count").textContent =
       String(box.messages || 0) + (box.unacked ? " (" + box.unacked + " unacked)" : "");
     setTimeEl(frag.querySelector(".mailbox-last"), box.last_activity_at || box.created_at);
@@ -469,7 +519,8 @@
     return s.revoked_credentials > 0 ? "revoked" : "none";
   }
 
-  async function loadOverview() {
+  // Alerts strip at the top of the Mailboxes list; /api/overview also feeds the status bar.
+  async function loadAlerts() {
     const data = await apiGet("/api/overview");
     if (!data) {
       return;
@@ -487,13 +538,16 @@
     }
     state.lastMsgCount = totalMsgs;
 
-    const alertsEl = $("overview-alerts");
+    const alertsEl = $("mailbox-alerts");
     clearNode(alertsEl);
     (data.alerts || []).forEach(function (al) {
       const frag = cloneTemplate("tpl-alert-row");
       frag.querySelector(".alert-level").textContent = String(al.kind || "ALERT").toUpperCase();
       frag.querySelector(".alert-text").textContent =
         al.message || al.detail || al.kind || "Attention required";
+      if (al.session) {
+        frag.querySelector(".alert-session").appendChild(sessionLink(al.session));
+      }
       const link = frag.querySelector(".alert-link");
       if (al.mailbox) {
         link.textContent = shortId(al.mailbox);
@@ -503,15 +557,6 @@
       }
       alertsEl.appendChild(frag);
     });
-
-    const tbody = $("overview-mailboxes");
-    clearNode(tbody);
-    (data.mailboxes || []).forEach(function (box) {
-      tbody.appendChild(renderMailboxRow(box));
-    });
-    if (!data.mailboxes || data.mailboxes.length === 0) {
-      appendNotice(alertsEl, "IDLE", "No live mailboxes.");
-    }
   }
 
   // ---- Mailbox list (paged; a refresh reloads every page already shown) ----
@@ -562,7 +607,12 @@
     const frag = cloneTemplate("tpl-message-card");
     frag.querySelector(".message-card").dataset.msgId = msg.id;
     frag.querySelector(".message-seq").textContent = "#" + msg.seq;
-    frag.querySelector(".message-sender").textContent = msg.sender || "--";
+    const senderEl = frag.querySelector(".message-sender");
+    if (msg.sender) {
+      senderEl.appendChild(sessionLink(msg.sender));
+    } else {
+      senderEl.textContent = "--";
+    }
     setTimeEl(frag.querySelector(".message-time"), msg.created_at);
 
     const safe = sanitizeHostileText(msg.text || "");
@@ -591,7 +641,7 @@
     clearNode(container);
     (msg.receipts || []).forEach(function (r) {
       const pill = cloneTemplate("tpl-receipt-pill");
-      pill.querySelector(".receipt-session").textContent = r.session;
+      pill.querySelector(".receipt-session").appendChild(sessionLink(r.session));
       pill.querySelector(".receipt-state").textContent =
         r.received_at ? "ack " + formatTime(r.received_at) : "unacked";
       container.appendChild(pill);
@@ -617,14 +667,16 @@
     clearNode(headerEl);
     appendKv(headerEl, "ID", box.id);
     appendKv(headerEl, "Type", box.type);
-    appendKv(headerEl, "Owner", box.owner);
+    appendKvNode(headerEl, "Owner", sessionLink(box.owner));
     appendKv(headerEl, "Messages", String(box.messages) + (box.unacked ? "  (" + box.unacked + " unacked)" : ""));
 
     const partsEl = $("mailbox-participants");
     clearNode(partsEl);
     (box.participants || []).forEach(function (p) {
       const pill = cloneTemplate("tpl-receipt-pill");
-      pill.querySelector(".receipt-session").textContent = p.session + " (" + p.role + ")";
+      const who = pill.querySelector(".receipt-session");
+      who.appendChild(sessionLink(p.session));
+      who.append(" (" + p.role + ")");
       pill.querySelector(".receipt-state").textContent = p.agent + " creds:" + p.active_credentials;
       partsEl.appendChild(pill);
     });
@@ -835,7 +887,7 @@
     if (!inThread) {
       stopRetroScroll();
       state.thread = null;
-      await loadMailboxList(false);
+      await Promise.all([loadAlerts(), loadMailboxList(false)]);
       return;
     }
     try {
@@ -872,16 +924,33 @@
     clearNode(tbody);
     (sessData.items || []).forEach(function (s) {
       const frag = cloneTemplate("tpl-session-row");
-      frag.querySelector(".session-name").textContent = s.id + " (" + s.agent + ")";
+      const nameCell = frag.querySelector(".session-name");
+      nameCell.appendChild(sessionLink(s.id));
+      nameCell.append(" (" + s.agent + ")");
+      nameCell.title = s.id;
       const statusCell = frag.querySelector(".session-status");
       statusCell.dataset.state = sessionState(s);
       statusCell.textContent =
-        "creds:" + s.active_credentials + " boxes:" + s.live_mailboxes + " sent:" + s.messages_sent;
-      frag.querySelector(".session-created").textContent =
-        s.sticky_mailbox ? shortId(s.sticky_mailbox) : "--";
+        "creds:" + s.active_credentials + " boxes:" + s.live_mailboxes + " sent:" + s.messages_sent +
+        (s.pending_invite ? " invite:pending" : "");
+      const stickyCell = frag.querySelector(".session-created");
+      if (s.sticky_mailbox) {
+        stickyCell.appendChild(mailboxLink(s.sticky_mailbox));
+      } else {
+        stickyCell.textContent = "--";
+      }
       setTimeEl(frag.querySelector(".session-seen"), s.last_seen_at);
+      const prune = frag.querySelector(".session-prune");
+      // Same rule as the mailbox: no active credential and no pending invite.
+      prune.hidden = s.active_credentials !== 0 || Boolean(s.pending_invite);
+      prune.addEventListener("click", function () {
+        openPrune({ id: s.id });
+      });
       tbody.appendChild(frag);
     });
+    state.dead = sessData.dead || { count: 0, ids: [] };
+    $("prune-dead").disabled = state.dead.count === 0;
+    $("prune-dead-note").textContent = state.dead.count + " dead (no active credential or pending invite)";
 
     const gHead = $("grants-head");
     const gBody = $("grants-list");
@@ -903,7 +972,7 @@
       headRow.appendChild(corner);
       sessions.forEach(function (peer) {
         const cell = cloneTemplate("tpl-grant-cell");
-        cell.querySelector(".grant-mark").textContent = peer.id;
+        cell.querySelector(".grant-mark").appendChild(sessionLink(peer.id));
         headRow.appendChild(cell);
       });
       gHead.appendChild(headRowFrag);
@@ -913,7 +982,7 @@
         const tr = rowFrag.querySelector("tr");
         tr.replaceChildren();
         const labelCell = cloneTemplate("tpl-grant-cell");
-        labelCell.querySelector(".grant-mark").textContent = owner.id;
+        labelCell.querySelector(".grant-mark").appendChild(sessionLink(owner.id));
         tr.appendChild(labelCell);
         sessions.forEach(function (peer) {
           const cell = cloneTemplate("tpl-grant-cell");
@@ -956,10 +1025,23 @@
     (data.items || []).forEach(function (item) {
       const frag = cloneTemplate("tpl-activity-row");
       setTimeEl(frag.querySelector(".activity-time"), item.ts);
-      frag.querySelector(".activity-session").textContent = item.session || "--";
+      const sessCell = frag.querySelector(".activity-session");
+      if (item.session) {
+        sessCell.appendChild(sessionLink(item.session));
+      } else {
+        sessCell.textContent = "--";
+      }
       frag.querySelector(".activity-kind").textContent = item.kind || "--";
-      frag.querySelector(".activity-detail").textContent =
-        "box=" + shortId(item.mailbox) + (item.message ? " msg=" + shortId(item.message) : "");
+      const detail = frag.querySelector(".activity-detail");
+      detail.append("box=");
+      if (item.mailbox) {
+        detail.appendChild(mailboxLink(item.mailbox));
+      } else {
+        detail.append("--");
+      }
+      if (item.message) {
+        detail.append(" msg=" + shortId(item.message));
+      }
       tbody.appendChild(frag);
     });
     state.activityCursor = data.next_cursor || null;
@@ -987,8 +1069,12 @@
     (data.items || []).forEach(function (hit) {
       const frag = cloneTemplate("tpl-search-hit");
       const link = frag.querySelector(".hit-mailbox");
-      link.textContent = shortId(hit.mailbox) + " (" + hit.sender + ")";
+      link.textContent = shortId(hit.mailbox);
+      link.title = hit.mailbox;
       link.href = "#/mailbox/" + encodeURIComponent(hit.mailbox);
+      if (hit.sender) {
+        frag.querySelector(".hit-sender").appendChild(sessionLink(hit.sender));
+      }
       setTimeEl(frag.querySelector(".hit-time"), hit.created_at);
       frag.querySelector(".hit-snippet").textContent = sanitizeHostileText(hit.text || "").text;
       resultsEl.appendChild(frag);
@@ -1044,14 +1130,29 @@
       const frag = cloneTemplate("tpl-request-row");
       setTimeEl(frag.querySelector(".request-time"), req.at);
       frag.querySelector(".request-method").textContent = req.replayed ? "REPLAY" : "API";
-      frag.querySelector(".request-route").textContent =
-        req.action + (req.target ? " " + shortId(req.target) : "");
+      const routeCell = frag.querySelector(".request-route");
+      routeCell.textContent = req.action;
+      if (req.target) {
+        routeCell.append(" ");
+        if (SESSION_TARGETS.includes(req.action)) {
+          routeCell.appendChild(sessionLink(req.target));
+        } else if (MAILBOX_TARGETS.includes(req.action)) {
+          routeCell.appendChild(mailboxLink(req.target));
+        } else {
+          routeCell.append(shortId(req.target));
+        }
+      }
       const statusCell = frag.querySelector(".request-status");
       statusCell.textContent = String(req.status);
       if (Number.isInteger(req.status)) {
         statusCell.dataset.code = String(Math.floor(req.status / 100));
       }
-      frag.querySelector(".request-session").textContent = req.actor || "--";
+      const actorCell = frag.querySelector(".request-session");
+      if (req.actor) {
+        actorCell.appendChild(sessionLink(req.actor));
+      } else {
+        actorCell.textContent = "--";
+      }
       frag.querySelector(".request-ms").textContent = String(req.duration_ms);
       tbody.appendChild(frag);
     });
@@ -1101,9 +1202,7 @@
       return;
     }
     try {
-      if (state.page === "overview") {
-        await loadOverview();
-      } else if (state.page === "mailbox") {
+      if (state.page === "mailbox") {
         await loadMailboxPage();
       } else if (state.page === "sessions") {
         await loadSessions();
@@ -1123,12 +1222,15 @@
 
   // ---- Routing & polling ----------------------------------------------------
 
+  // #/page[/id][?key=value...]; the query carries filters, e.g. #/activity?session=x.
   function parseHash() {
-    const raw = (window.location.hash || "#/overview").replace(/^#\/?/, "");
-    const parts = raw.split("/").filter(Boolean);
-    const page = PAGES.includes(parts[0]) ? parts[0] : "overview";
+    const raw = (window.location.hash || "#/mailbox").replace(/^#\/?/, "");
+    const q = raw.indexOf("?");
+    const parts = (q >= 0 ? raw.slice(0, q) : raw).split("/").filter(Boolean);
+    const params = new URLSearchParams(q >= 0 ? raw.slice(q + 1) : "");
+    const page = PAGES.includes(parts[0]) ? parts[0] : "mailbox";
     const mailboxId = page === "mailbox" && parts[1] ? decodeURIComponent(parts[1]) : null;
-    return { page: page, mailboxId: mailboxId };
+    return { page: page, mailboxId: mailboxId, params: params };
   }
 
   function navigateFromHash() {
@@ -1136,6 +1238,11 @@
     state.page = route.page;
     state.mailboxId = route.mailboxId;
     state.selectedRowIdx = -1;
+    if (state.page === "activity" && (route.params.has("session") || route.params.has("kind"))) {
+      $("activity-session").value = route.params.get("session") || "";
+      $("activity-kind").value = route.params.get("kind") || "";
+      state.activityCursor = null;
+    }
 
     document.querySelectorAll(".tab").forEach(function (tab) {
       const active = tab.getAttribute("data-page") === state.page;
@@ -1200,6 +1307,10 @@
     if (!state.authed) {
       return;
     }
+    // An open dialog owns the keyboard (Enter must not follow a selected row behind it).
+    if (document.querySelector("dialog[open]")) {
+      return;
+    }
     const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
       if (ev.key === "Escape") {
@@ -1210,7 +1321,7 @@
     if (state.pendingG) {
       state.pendingG = false;
       window.clearTimeout(state.pendingGTimer);
-      const map = { o: "overview", m: "mailbox", s: "sessions", a: "activity", r: "requests", y: "system" };
+      const map = { m: "mailbox", s: "sessions", a: "activity", r: "requests", y: "system" };
       if (map[ev.key]) {
         ev.preventDefault();
         window.location.hash = "#/" + map[ev.key];
@@ -1224,7 +1335,7 @@
       }, 800);
       return;
     }
-    if (ev.key >= "1" && ev.key <= "7") {
+    if (ev.key >= "1" && ev.key <= String(PAGES.length)) {
       window.location.hash = "#/" + PAGES[Number(ev.key) - 1];
       return;
     }
@@ -1310,7 +1421,9 @@
 
   function showInviteResult(data) {
     const frag = cloneTemplate("tpl-invite-result");
-    frag.querySelector(".invite-session").textContent = data.session || "";
+    if (data.session) {
+      frag.querySelector(".invite-session").appendChild(sessionLink(data.session));
+    }
     const url = frag.querySelector(".invite-url");
     const join = frag.querySelector(".invite-join");
     url.value = data.url || "";
@@ -1361,6 +1474,135 @@
       errEl.textContent = "Invite failed: network error";
       errEl.hidden = false;
     } finally {
+      button.disabled = false;
+    }
+  }
+
+  // ---- Prune dead sessions ---------------------------------------------------
+  // The confirm is a <dialog> outside the table, so a poll re-render cannot wipe it.
+
+  function openPrune(target) {
+    state.pruneTarget = target;
+    let text;
+    if (target.id) {
+      text = "Prune session " + target.id + "?";
+    } else {
+      const dead = state.dead;
+      const more = dead.count - dead.ids.length;
+      text = "Prune " + dead.count + " dead session" + (dead.count === 1 ? "" : "s") + ": " +
+        dead.ids.join(", ") + (more > 0 ? " and " + more + " more" : "") + "?";
+    }
+    $("prune-text").textContent = text;
+    $("prune-dialog").showModal();
+    $("prune-cancel").focus();
+  }
+
+  async function submitPrune() {
+    const target = state.pruneTarget;
+    const errEl = $("prune-error");
+    const button = $("prune-confirm");
+    if (!target) {
+      return;
+    }
+    const path = target.id
+      ? "/api/sessions/" + encodeURIComponent(target.id) + "/prune"
+      : "/api/sessions/prune-dead";
+    button.disabled = true;
+    errEl.hidden = true;
+    try {
+      const resp = await fetch(path, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      let data = {};
+      try {
+        data = await resp.json();
+      } catch {
+        data = {};
+      }
+      if (resp.status === 401) {
+        showLogin();
+        return;
+      }
+      if (!resp.ok) {
+        errEl.textContent = "Prune failed: " + (data.code || "HTTP " + resp.status);
+        errEl.hidden = false;
+      }
+    } catch {
+      errEl.textContent = "Prune failed: network error";
+      errEl.hidden = false;
+    } finally {
+      button.disabled = false;
+      state.pruneTarget = null;
+      $("prune-dialog").close();
+      loadSessions().catch(function () {});
+    }
+  }
+
+  // ---- Flush database (Settings drawer) ---------------------------------------
+  // Typed confirm: the button stays disabled until the operator types FLUSH.
+
+  function openFlush() {
+    $("flush-typed").value = "";
+    $("flush-confirm").disabled = true;
+    $("flush-error").hidden = true;
+    $("flush-ask").hidden = false;
+    $("flush-result").hidden = true;
+    $("flush-dialog").showModal();
+    $("flush-typed").focus();
+  }
+
+  async function submitFlush() {
+    const errEl = $("flush-error");
+    const button = $("flush-confirm");
+    if ($("flush-typed").value !== "FLUSH") {
+      return;
+    }
+    button.disabled = true;
+    errEl.hidden = true;
+    try {
+      const resp = await fetch("/api/flush", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ confirm: "FLUSH" }),
+      });
+      let data = {};
+      try {
+        data = await resp.json();
+      } catch {
+        data = {};
+      }
+      if (resp.status === 401) {
+        $("flush-dialog").close();
+        showLogin();
+        return;
+      }
+      if (resp.status === 502) {
+        // The console lost the mailbox mid-call: the flush may or may not have committed.
+        errEl.textContent = "Flush outcome not confirmed (" + (data.code || "HTTP 502") +
+          ") \u2014 reload Sessions to check";
+        errEl.hidden = false;
+        button.disabled = false;
+        return;
+      }
+      if (!resp.ok) {
+        errEl.textContent = "Flush failed: " + (data.code || "HTTP " + resp.status);
+        errEl.hidden = false;
+        button.disabled = false;
+        return;
+      }
+      $("flush-counts").textContent = "Flushed: " + data.sessions + " sessions, " + data.mailboxes +
+        " mailboxes, " + data.messages + " messages.";
+      $("flush-ask").hidden = true;
+      $("flush-result").hidden = false;
+      $("flush-close").focus();
+      refreshActivePage();
+    } catch {
+      errEl.textContent = "Flush failed: network error";
+      errEl.hidden = false;
       button.disabled = false;
     }
   }
@@ -1455,6 +1697,27 @@
     $("activity-more").addEventListener("click", function () {
       loadActivity(true);
     });
+    $("open-flush").addEventListener("click", openFlush);
+    $("flush-typed").addEventListener("input", function () {
+      $("flush-confirm").disabled = $("flush-typed").value !== "FLUSH";
+    });
+    $("flush-confirm").addEventListener("click", submitFlush);
+    $("flush-cancel").addEventListener("click", function () {
+      $("flush-dialog").close();
+    });
+    $("flush-close").addEventListener("click", function () {
+      $("flush-dialog").close();
+    });
+    $("prune-dead").addEventListener("click", function () {
+      openPrune({ all: true });
+    });
+    $("prune-cancel").addEventListener("click", function () {
+      $("prune-dialog").close();
+    });
+    $("prune-confirm").addEventListener("click", submitPrune);
+    $("prune-dialog").addEventListener("close", function () {
+      state.pruneTarget = null;
+    });
     $("invite-form").addEventListener("submit", function (ev) {
       ev.preventDefault();
       submitInvite(ev.currentTarget);
@@ -1473,7 +1736,8 @@
     });
 
     document.addEventListener("click", function (ev) {
-      const row = ev.target.closest("table.data tbody tr");
+      // Only mailbox rows navigate on a click anywhere; other rows hold several ID links.
+      const row = ev.target.closest("table.data tbody tr.mailbox-row");
       if (!row || ev.target.closest("a, button, input, select, summary") || String(window.getSelection())) {
         return;
       }

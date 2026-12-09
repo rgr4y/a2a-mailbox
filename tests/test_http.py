@@ -265,3 +265,127 @@ class HttpTest(unittest.TestCase):
         for where in (json.dumps(rows), json.dumps(self.audit), repr([r.getMessage() for r in records])):
             self.assertNotIn(code,where)
             self.assertNotIn('mail.example',where)
+
+    def raw(self, method, path, caller='a', body=None, headers=None):
+        """Like request(), but returns (status, headers, raw bytes) so a 204 can be checked."""
+        hdrs = dict(headers or {})
+        if caller is not None:
+            hdrs['Authorization'] = 'Bearer ' + self.token[caller]
+        if body is not None:
+            hdrs.setdefault('Content-Type', 'application/json')
+            body = body if isinstance(body, bytes) else json.dumps(body).encode()
+        with closing(HTTPConnection('127.0.0.1',self.server.server_port,timeout=3)) as client:
+            client.request(method,'/v1'+path,body,hdrs)
+            out = client.getresponse()
+            return out.status, dict(out.getheaders()), out.read()
+
+    def add_session(self, name, *, credential='revoked', invite=None):
+        """credential: 'active', 'revoked' or None; invite: its expires_at (the test clock is 1000)."""
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.register(db,identity.Identity(name,name))
+            if credential == 'active':
+                self.token[name] = identity.issue(db,name)
+            elif credential == 'revoked':
+                identity.revoke(db,identity.issue(db,name))
+            if invite is not None:
+                identity.create_invite(db,name,invite)
+
+    def test_prune_session_deletes_only_dead_sessions_and_is_admin_only(self):
+        self.make_admin()
+        self.add_session('dead')
+        self.add_session('invited',credential=None,invite=2000)
+        self.assertEqual(self.request('DELETE','/sessions/dead','b'),(403,{'code':'forbidden'}))
+        # An unused, unexpired invite keeps a session alive.
+        self.assertEqual(self.request('DELETE','/sessions/invited'),(409,{'code':'session_active'}))
+        self.assertEqual(self.request('DELETE','/sessions/dead',None),(401,{'code':'unauthenticated'}))
+        self.assertEqual(self.request('DELETE','/sessions/a'),(400,{'code':'invalid_request'}))
+        self.assertEqual(self.request('DELETE','/sessions/b'),(409,{'code':'session_active'}))
+        self.assertEqual(self.request('DELETE','/sessions/ghost'),(404,{'code':'not_found'}))
+        self.assertEqual(self.raw('DELETE','/sessions/dead?x=1')[0],400)
+        self.assertIn('dead',self.sessions())
+        status, headers, body = self.raw('DELETE','/sessions/dead')
+        self.assertEqual((status, body),(204, b''))
+        self.assertNotIn('Content-Type',headers)
+        self.assertNotIn('dead',self.sessions())
+        self.assertEqual(self.audit[-1],{'actor':'a','action':'prune_session','target':'dead','outcome':'204'})
+        self.assertEqual(self.request('DELETE','/sessions/dead'),(404,{'code':'not_found'}))
+        self.assertEqual(self.sessions(),['a','b','c','invited'])
+
+    def test_bulk_prune_skips_active_sessions_and_caller(self):
+        self.make_admin()
+        self.add_session('dead1')
+        self.add_session('dead2')
+        self.add_session('pending',credential=None,invite=2000)  # unused, unexpired: kept
+        self.add_session('stale',credential=None,invite=1000)  # expired at the clock's 1000: dead
+        self.add_session('live',credential='active')
+        self.assertEqual(self.request('POST','/sessions/prune','b',body={}),(403,{'code':'forbidden'}))
+        self.assertEqual(self.request('POST','/sessions/prune',body={'x':1}),(400,{'code':'invalid_request'}))
+        self.assertEqual(self.request('POST','/sessions/prune',body={}),
+                         (200,{'pruned':['dead1','dead2','stale']}))
+        self.assertEqual(self.sessions(),['a','b','c','live','pending'])
+        self.assertEqual(self.audit[-1],{'actor':'a','action':'prune_sessions','target':None,'outcome':'200'})
+        # No Idempotency-Key needed; a repeat prunes nothing more.
+        self.assertEqual(self.request('POST','/sessions/prune'),(200,{'pruned':[]}))
+
+    def test_prune_session_cascade_over_http(self):
+        self.make_admin()
+        self.add_session('doomed',credential='active')
+        _, box = self.request('POST','/mailboxes','b',key='k1',body={'type':'temporary','participants':['doomed','c']})
+        _, mine = self.request('POST','/mailboxes','doomed',key='k1',body={'type':'temporary','participants':['b']})
+        _, sent = self.request('POST',f'/mailboxes/{box["id"]}/messages','doomed',key='m1',body={'text':'bye'})
+        _, kept = self.request('POST',f'/mailboxes/{box["id"]}/messages','c',key='m1',body={'text':'stay'})
+        self.assertEqual(self.request('POST',f'/mailboxes/{box["id"]}/messages/{sent["id"]}/ack','b',key='a1',body={})[0],200)
+        self.assertEqual(self.request('POST',f'/mailboxes/{box["id"]}/messages/{kept["id"]}/ack','doomed',key='a1',body={})[0],200)
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.revoke(db,self.token['doomed'])
+        self.assertEqual(self.raw('DELETE','/sessions/doomed')[0],204)
+        status, out = self.request('GET',f'/mailboxes/{box["id"]}/messages','b')
+        self.assertEqual((status,[m['id'] for m in out['items']]),(200,[kept['id']]))
+        self.assertEqual(self.request('GET',f'/mailboxes/{mine["id"]}/messages','b'),(404,{'code':'not_found'}))
+        _, boxes = self.request('GET','/mailboxes','b')
+        self.assertEqual([m['participants'] for m in boxes['items']],[['b','c']])
+
+    def test_admin_flush_wipes_mail_db_and_keeps_schema(self):
+        self.make_admin()
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        store = audit.AuditStore(Path(temp.name)/'audit.sqlite',level='full')
+        store.install()
+        self.serve(public_origin=ORIGIN,audit_store=store)
+        _, box = self.request('POST','/mailboxes',key='k1',body={'type':'temporary','participants':['b']})
+        _, msg = self.request('POST',f'/mailboxes/{box["id"]}/messages','b',key='m1',body={'text':'hi'})
+        self.request('POST',f'/mailboxes/{box["id"]}/messages/{msg["id"]}/ack',key='a1',body={})
+        self.request('POST','/invites',key='i1',body={'name':'laptop2'})
+        self.assertEqual(self.request('POST','/admin/flush','b',body={'confirm':'FLUSH'}),(403,{'code':'forbidden'}))
+        for bad in ({}, {'confirm':'flush'}, {'confirm':'FLUSH','x':1}, {'confirm':True}):
+            self.assertEqual(self.request('POST','/admin/flush',body=bad),(400,{'code':'invalid_request'}),bad)
+        self.assertEqual(self.raw('POST','/admin/flush')[0],400)
+        self.assertEqual(self.raw('POST','/admin/flush?x=1',body={'confirm':'FLUSH'})[0],400)
+        with closing(registry.connect(self.store.path)) as db:
+            before_box_seq, = db.execute('SELECT MAX(seq) FROM mailboxes').fetchone()
+            before_msg_seq, = db.execute('SELECT MAX(seq) FROM messages').fetchone()
+            tables = sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'"))
+        self.assertEqual(self.request('POST','/admin/flush',body={'confirm':'FLUSH'}),
+                         (200,{'flushed':True,'sessions':4,'mailboxes':1,'messages':1}))
+        with closing(registry.connect(self.store.path)) as db:
+            self.assertEqual(sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")),tables)
+            self.assertEqual({t: db.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in tables},{t: 0 for t in tables})
+        # The caller's own credential went with everything else.
+        self.assertEqual(self.request('GET','/session'),(401,{'code':'unauthenticated'}))
+        # sqlite_sequence survives, so seqs (and the cursors built on them) are never reused.
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.register(db,identity.Identity('z','z'))
+        with closing(registry.connect(self.store.path)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            fresh = self.store.run(db,'z','open',2000,key='s',body={'type':'sticky'})[1]
+            new_box = self.store.run(db,'z','open',2000,key='t',body={'type':'temporary','participants':[]})[1]
+            self.store.run(db,'z','send',2000,mailbox=new_box['id'],key='m',body={'text':'after'})
+            box_seq, = db.execute('SELECT seq FROM mailboxes WHERE id=?',(fresh['id'],)).fetchone()
+            msg_seq, = db.execute('SELECT MAX(seq) FROM messages').fetchone()
+        self.assertGreater(box_seq,before_box_seq)
+        self.assertGreater(msg_seq,before_msg_seq)
+        self.assertEqual(self.audit[-2],{'actor':'a','action':'flush','target':None,'outcome':'200'})
+        with closing(sqlite3.connect(store.path)) as db:
+            actions = [r[0] for r in db.execute('SELECT action FROM requests ORDER BY seq')]
+        self.assertIn('flush',actions)
+        self.assertIn('send',actions)  # audit history survives the flush

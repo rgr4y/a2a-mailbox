@@ -8,7 +8,9 @@ from pathlib import Path
 from socketserver import ThreadingMixIn
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
-from a2a import audit, delivery, identity, registry
+from contextlib import closing
+
+from a2a import audit, delivery, http as mailbox_http, identity, registry
 from a2a.console import app as console_app, auth
 from test_console_http import INVITE_URL, StubMailbox
 
@@ -140,6 +142,35 @@ class ConsoleBrowserTest(unittest.TestCase):
         self.thread.join(timeout=5)
         self.tmp.cleanup()
 
+    def _serve(self, wsgi):
+        server = make_server('127.0.0.1', 0, wsgi, server_class=_ThreadingWSGIServer, handler_class=_QuietHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def stop():
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+        self.addCleanup(stop)
+        return f'http://127.0.0.1:{server.server_port}'
+
+    def _browser(self, p):
+        launch_kwargs = {'headless': True}
+        if CHROME_PATH.exists():
+            launch_kwargs['executable_path'] = str(CHROME_PATH)
+        browser = p.chromium.launch(**launch_kwargs)
+        page = browser.new_context(viewport={'width': 1280, 'height': 800}).new_page()
+        return browser, page
+
+    def _login(self, page, base_url):
+        page.goto(base_url + '/', wait_until='domcontentloaded')
+        page.fill('#login-token', self.token)
+        page.click('#login-form button[type="submit"]')
+        page.wait_for_selector('#app-view:not([hidden])')
+
+    def _db(self):
+        return closing(registry.connect(self.state_dir / 'mail.sqlite'))
+
     def test_hostile_content_zero_xss_and_screenshots(self):
         launch_kwargs = {'headless': True}
         if CHROME_PATH.exists():
@@ -171,7 +202,7 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.fill('#login-token', self.token)
             page.click('#login-form button[type="submit"]')
             page.wait_for_selector('#app-view:not([hidden])')
-            page.wait_for_selector('#overview-mailboxes tr')
+            page.wait_for_selector('#mailbox-list tr')
 
             # Single Phosphor theme: JetBrains Mono is the body font and is self-hosted
             body_font = page.evaluate('getComputedStyle(document.body).fontFamily')
@@ -183,7 +214,7 @@ class ConsoleBrowserTest(unittest.TestCase):
             )
             self.assertIn('400', loaded)
             self.assertFalse(page.evaluate("document.documentElement.hasAttribute('data-theme')"))
-            state_cell = page.locator('#overview-mailboxes .mailbox-state').first
+            state_cell = page.locator('#mailbox-list .mailbox-state').first
             self.assertEqual(state_cell.get_attribute('data-state'), state_cell.text_content())
 
             # Optionally save canonical overview screenshot for docs/
@@ -232,7 +263,7 @@ class ConsoleBrowserTest(unittest.TestCase):
             # Screenshot matrix: 3 densities x 2 reduced-motion modes
             shot_dir = Path(self.tmp.name) / 'shots'
             shot_dir.mkdir()
-            page.goto(f'{self.base_url}/#/overview', wait_until='domcontentloaded')
+            page.goto(f'{self.base_url}/#/mailbox', wait_until='domcontentloaded')
             for motion in ('no-preference', 'reduce'):
                 page.emulate_media(reduced_motion=motion)
                 for density in ('compact', 'comfortable', 'spacious'):
@@ -292,6 +323,238 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.wait_for_selector('#invite-error:not([hidden])')
             self.assertIn('conflict', page.text_content('#invite-error'))
             self.assertEqual(page.locator('#invite-result .invite-url').count(), 0)
+            browser.close()
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
+    def test_prune_flow_with_confirm_against_real_mailbox_api(self):
+        # The console talks to the real mailbox app on the same mail.sqlite, as an admin session.
+        with self._db() as db, db:
+            identity.register(db, identity.Identity('console', 'console'), admin=True)
+            console_token = identity.issue(db, 'console')
+            identity.register(db, identity.Identity('codex', 'olddead'))
+            identity.revoke(db, identity.issue(db, 'olddead'))
+            identity.register(db, identity.Identity('codex', 'neverjoined'))
+            identity.register(db, identity.Identity('codex', 'invited'))
+            identity.create_invite(db, 'invited', 10**15)
+        store = delivery.Store(self.state_dir / 'mail.sqlite', b'k' * 32)
+        mailbox_url = self._serve(mailbox_http.application(store, audit=lambda event: None))
+        (self.console_dir / 'mailbox.token').write_text(console_token + '\n', encoding='ascii')
+        os.chmod(self.console_dir / 'mailbox.token', 0o600)
+        base = self._serve(console_app.application(
+            state_dir=self.state_dir, console_dir=self.console_dir, config={'mailbox_url': mailbox_url}))
+        page_errors = []
+
+        def row(session):
+            return page.locator('#sessions-list tr.session-row', has=page.locator(f'.session-name[title="{session}"]'))
+
+        with sync_playwright() as p:
+            browser, page = self._browser(p)
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            self._login(page, base)
+            page.goto(f'{base}/#/sessions', wait_until='domcontentloaded')
+            row('olddead').wait_for()
+            # PRUNE only on dead rows.
+            self.assertTrue(row('alice').locator('.session-prune').is_hidden())
+            self.assertTrue(row('console').locator('.session-prune').is_hidden())
+            self.assertTrue(row('invited').locator('.session-prune').is_hidden())  # pending invite
+            self.assertTrue(row('olddead').locator('.session-prune').is_visible())
+
+            # Cancel keeps the session.
+            row('olddead').locator('.session-prune').click()
+            dialog = page.locator('#prune-dialog')
+            self.assertTrue(dialog.is_visible())
+            text = page.text_content('#prune-text')
+            self.assertIn('olddead', text)
+            self.assertIn('permanent', page.text_content('#prune-dialog').lower())
+            page.click('#prune-cancel')
+            self.assertFalse(dialog.is_visible())
+            self.assertEqual(row('olddead').count(), 1)
+
+            # Confirm deletes it and the table refreshes.
+            row('olddead').locator('.session-prune').click()
+            page.click('#prune-confirm')
+            row('olddead').wait_for(state='detached')
+            with self._db() as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM logical_sessions WHERE id='olddead'").fetchone())
+
+            # A session that comes alive before the confirm: the mailbox refuses, the code is shown.
+            row('neverjoined').locator('.session-prune').click()
+            with self._db() as db, db:
+                token = identity.issue(db, 'neverjoined')
+            page.click('#prune-confirm')
+            page.wait_for_selector('#prune-error:not([hidden])')
+            self.assertIn('session_active', page.text_content('#prune-error'))
+            self.assertEqual(row('neverjoined').count(), 1)
+
+            # PRUNE ALL DEAD names the count and the sessions.
+            with self._db() as db, db:
+                identity.revoke(db, token)
+            with page.expect_response(lambda r: '/api/sessions' in r.url):
+                page.keyboard.press('r')
+            page.wait_for_selector('#prune-dead:not([disabled])')
+            page.click('#prune-dead')
+            text = page.text_content('#prune-text')
+            self.assertIn('1', text)
+            self.assertIn('neverjoined', text)
+            page.click('#prune-confirm')
+            row('neverjoined').wait_for(state='detached')
+            self.assertTrue(page.locator('#prune-error').is_hidden())
+            self.assertTrue(page.locator('#prune-dead').is_disabled())
+            names = page.eval_on_selector_all('#sessions-list .session-name', 'els => els.map(e => e.title)')
+            self.assertEqual(sorted(names), ['alice', 'bob', 'console', 'invited'])
+            browser.close()
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
+    def test_session_and_mailbox_ids_are_links(self):
+        store = delivery.Store(self.state_dir / 'mail.sqlite', b'k' * 32)
+        with self._db() as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            sticky = store.run(db, 'bob', 'open', 1_800_000_000_000, key='s1', body={'type': 'sticky'})[1]['id']
+        box = self.box['id']
+        alice, bob = '#/activity?session=alice', '#/activity?session=bob'
+        page_errors = []
+
+        def hrefs(selector):
+            return page.eval_on_selector_all(selector, 'els => els.map(e => e.getAttribute("href"))')
+
+        with sync_playwright() as p:
+            browser, page = self._browser(p)
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            self._login(page, self.base_url)
+
+            page.goto(f'{self.base_url}/#/sessions', wait_until='domcontentloaded')
+            page.wait_for_selector('#grants-list a')
+            self.assertEqual(hrefs('#sessions-list .session-name a'), [alice, bob])
+            self.assertEqual(hrefs('#sessions-list .session-created a'), ['#/mailbox/' + sticky])
+            self.assertEqual(hrefs('#grants-head a'), [alice, bob])
+            self.assertEqual(hrefs('#grants-list a'), [alice, bob])
+
+            page.goto(f'{self.base_url}/#/mailbox', wait_until='domcontentloaded')
+            page.wait_for_selector('#mailbox-list .mailbox-participants a')
+            self.assertIn(alice, hrefs('#mailbox-list .mailbox-participants a'))
+            self.assertIn(bob, hrefs('#mailbox-list .mailbox-participants a'))
+
+            page.goto(f'{self.base_url}/#/mailbox/{box}', wait_until='domcontentloaded')
+            page.wait_for_selector('.message-card')
+            self.assertEqual(hrefs('#mailbox-header a'), [alice])
+            self.assertEqual(sorted(hrefs('#mailbox-participants a')), [alice, bob])
+            self.assertEqual(hrefs('.message-sender a'), [alice])
+
+            # A session link opens Activity filtered to that session.
+            page.goto(f'{self.base_url}/#/sessions', wait_until='domcontentloaded')
+            page.click('#sessions-list .session-name a[href="#/activity?session=bob"]')
+            page.wait_for_url('**/#/activity?session=bob')
+            page.wait_for_selector('#activity-list tr')
+            self.assertEqual(page.input_value('#activity-session'), 'bob')
+            sessions = page.eval_on_selector_all('#activity-list .activity-session', 'els => els.map(e => e.textContent)')
+            self.assertTrue(sessions and set(sessions) == {'bob'}, sessions)
+            self.assertEqual(set(hrefs('#activity-list .activity-session a')), {bob})
+            # ...and its box= detail opens the mailbox.
+            self.assertEqual(set(hrefs('#activity-list .activity-detail a')), {'#/mailbox/' + sticky})
+            page.click('#activity-list .activity-detail a >> nth=0')
+            page.wait_for_url(f'**/#/mailbox/{sticky}')
+            page.wait_for_function('id => document.getElementById("mailbox-title").title === id', arg=sticky)
+
+            page.goto(f'{self.base_url}/#/requests', wait_until='domcontentloaded')
+            page.wait_for_selector('#requests-list a')
+            self.assertEqual(sorted(set(hrefs('#requests-list .request-session a'))), [alice, bob])
+            self.assertEqual(set(hrefs('#requests-list .request-route a')), {'#/mailbox/' + box})
+
+            page.goto(f'{self.base_url}/#/search', wait_until='domcontentloaded')
+            page.fill('#search-q', 'javascript:alert')
+            page.click('#search-form button[type="submit"]')
+            page.wait_for_selector('.search-hit')
+            self.assertEqual(hrefs('.search-hit a.hit-mailbox'), ['#/mailbox/' + box])
+            self.assertEqual(hrefs('.search-hit a.session-link'), [alice])
+            browser.close()
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
+    def test_overview_merged_into_mailboxes(self):
+        with self._db() as db, db:
+            identity.register(db, identity.Identity('codex', 'carol'))
+            db.execute('INSERT INTO participants VALUES (?, ?)', (self.box['id'], 'carol'))
+        page_errors = []
+        with sync_playwright() as p:
+            browser, page = self._browser(p)
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            self._login(page, self.base_url)
+            # No Overview tab or page; the default route is Mailboxes.
+            self.assertEqual(page.locator('.tab[data-page="overview"], #page-overview').count(), 0)
+            self.assertEqual(page.eval_on_selector_all('#nav-tabs .tab', 'els => els.map(e => e.dataset.page)'),
+                             ['mailbox', 'sessions', 'activity', 'search', 'requests', 'system'])
+            page.wait_for_selector('#page-mailbox:not([hidden]) #mailbox-list tr')
+            self.assertEqual(page.get_attribute('.tab.is-active', 'data-page'), 'mailbox')
+            # The alerts strip sits at the top of the Mailboxes list.
+            page.wait_for_selector('#mailbox-alerts .alert-row')
+            self.assertTrue(page.evaluate(
+                "document.getElementById('mailbox-list-view').firstElementChild.nextElementSibling.id === 'mailbox-alerts'"))
+            self.assertIn('#/activity?session=carol', page.eval_on_selector_all(
+                '#mailbox-alerts a', 'els => els.map(e => e.getAttribute("href"))'))
+            # Number keys follow the new tab order.
+            page.click('h2')
+            for key, page_name in (('2', 'sessions'), ('6', 'system'), ('1', 'mailbox')):
+                page.keyboard.press(key)
+                page.wait_for_function('p => document.querySelector(".tab.is-active").dataset.page === p', arg=page_name)
+            page.keyboard.press('7')
+            page.wait_for_timeout(100)
+            self.assertEqual(page.get_attribute('.tab.is-active', 'data-page'), 'mailbox')
+            self.assertEqual(page.evaluate('window.location.hash'), '#/mailbox')
+            page.keyboard.press('?')
+            self.assertIn('1-6', page.text_content('#shortcuts-dialog').replace(' ', ''))
+            page.keyboard.press('Escape')
+            browser.close()
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
+    def test_flush_requires_typed_confirm(self):
+        self.stub.status, self.stub.payload = 200, {'flushed': True, 'sessions': 3, 'mailboxes': 2, 'messages': 7}
+        page_errors = []
+        with sync_playwright() as p:
+            browser, page = self._browser(p)
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            self._login(page, self.base_url)
+            page.click('#open-settings')
+            page.click('#open-flush')
+            self.assertTrue(page.locator('#flush-dialog').is_visible())
+            text = page.text_content('#flush-dialog')
+            for phrase in ('every session, mailbox and message', 'rejoin', './init.sh', 'audit log is kept'):
+                self.assertIn(phrase, text)
+            # Cancel sends nothing.
+            page.click('#flush-cancel')
+            self.assertFalse(page.locator('#flush-dialog').is_visible())
+            page.click('#open-flush')
+            self.assertTrue(page.locator('#flush-confirm').is_disabled())
+            page.fill('#flush-typed', 'flush')
+            self.assertTrue(page.locator('#flush-confirm').is_disabled())
+            page.fill('#flush-typed', 'FLUSH')
+            self.assertTrue(page.locator('#flush-confirm').is_enabled())
+            self.assertEqual(self.stub.calls, [])
+            page.click('#flush-confirm')
+            page.wait_for_selector('#flush-result:not([hidden])')
+            result = page.text_content('#flush-result')
+            for phrase in ('3 sessions', '2 mailboxes', '7 messages', './init.sh'):
+                self.assertIn(phrase, result)
+            call, = self.stub.calls
+            self.assertEqual((call['path'], call['body']), ('/v1/admin/flush', {'confirm': 'FLUSH'}))
+            # Reopening starts clean.
+            page.click('#flush-close')
+            page.click('#open-flush')
+            self.assertEqual(page.input_value('#flush-typed'), '')
+            self.assertTrue(page.locator('#flush-result').is_hidden())
+            # The mailbox's 401 reaches the browser as the console's 503 admin_unavailable, shown as the code.
+            page.click('#flush-cancel')
+            self.stub.status, self.stub.payload = 401, {'code': 'unauthenticated'}
+            page.click('#open-flush')
+            page.fill('#flush-typed', 'FLUSH')
+            page.click('#flush-confirm')
+            page.wait_for_selector('#flush-error:not([hidden])')
+            self.assertIn('admin_unavailable', page.text_content('#flush-error'))
+            # A 502 (mailbox unreachable, e.g. timed out mid-commit) is not called a failure.
+            self.stub.status, self.stub.payload = 200, 'not-an-object'
+            page.fill('#flush-typed', 'FLUSH')
+            page.click('#flush-confirm')
+            page.wait_for_selector('#flush-error:has-text("not confirmed")')
+            self.assertIn('reload Sessions to check', page.text_content('#flush-error'))
+            self.assertNotIn('failed', page.text_content('#flush-error').lower())
             browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 

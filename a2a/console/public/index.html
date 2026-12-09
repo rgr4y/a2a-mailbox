@@ -48,8 +48,7 @@
   </div>
 
   <nav id="nav-tabs" class="tabs" aria-label="Pages">
-    <a href="#/overview" class="tab" data-page="overview">Overview</a>
-    <a href="#/mailbox" class="tab" data-page="mailbox">Mailbox</a>
+    <a href="#/mailbox" class="tab" data-page="mailbox">Mailboxes</a>
     <a href="#/sessions" class="tab" data-page="sessions">Sessions</a>
     <a href="#/activity" class="tab" data-page="activity">Activity</a>
     <a href="#/search" class="tab" data-page="search">Search</a>
@@ -58,18 +57,10 @@
   </nav>
 
   <main id="pages">
-    <section id="page-overview" class="page" data-page="overview" hidden>
-      <h2>Overview</h2>
-      <div id="overview-alerts" class="alerts"></div>
-      <table class="data">
-        <thead><tr><th>Mailbox</th><th>State</th><th>Participants</th><th>Messages</th><th>Last activity</th></tr></thead>
-        <tbody id="overview-mailboxes"></tbody>
-      </table>
-    </section>
-
     <section id="page-mailbox" class="page" data-page="mailbox" hidden>
       <div id="mailbox-list-view">
         <h2>Mailboxes</h2>
+        <div id="mailbox-alerts" class="alerts"></div>
         <div class="toolbar">
           <label for="mailbox-state">State</label>
           <select id="mailbox-state">
@@ -122,8 +113,13 @@
         <p id="invite-error" class="error" role="alert" hidden></p>
         <div id="invite-result" aria-live="polite"></div>
       </section>
+      <div class="toolbar">
+        <button type="button" class="btn btn-danger" id="prune-dead" disabled>[ PRUNE ALL DEAD ]</button>
+        <span id="prune-dead-note" class="toolbar-note"></span>
+      </div>
+      <p id="prune-error" class="error" role="alert" hidden></p>
       <table class="data">
-        <thead><tr><th>Session</th><th>Status</th><th>Sticky mailbox</th><th>Last seen</th></tr></thead>
+        <thead><tr><th>Session</th><th>Status</th><th>Sticky mailbox</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody id="sessions-list"></tbody>
       </table>
       <h3>Grants</h3>
@@ -200,13 +196,39 @@
       <label><input id="set-music" name="music" type="checkbox"> Music</label>
       <button type="button" class="btn" id="close-settings">[ CLOSE ]</button>
     </form>
+    <section class="danger-zone" aria-labelledby="danger-title">
+      <h3 id="danger-title">Danger zone</h3>
+      <button type="button" class="btn btn-danger" id="open-flush">[ FLUSH DATABASE ]</button>
+    </section>
   </aside>
+
+  <dialog id="flush-dialog" aria-labelledby="flush-title">
+    <h2 id="flush-title">Flush database</h2>
+    <div id="flush-ask">
+      <p class="prune-warning">This deletes every session, mailbox and message in the mailbox database, admins and this console's own session included. It cannot be undone.</p>
+      <p>Every machine must rejoin with a new invite. The console's own invite and prune stop working until <code>./init.sh</code> is re-run on the mailbox host. The audit log is kept.</p>
+      <label for="flush-typed">Type FLUSH to confirm</label>
+      <input id="flush-typed" type="text" autocomplete="off" spellcheck="false">
+      <p id="flush-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="flush-cancel">[ CANCEL ]</button>
+        <button type="button" class="btn btn-danger" id="flush-confirm" disabled>[ FLUSH ]</button>
+      </div>
+    </div>
+    <div id="flush-result" hidden>
+      <p id="flush-counts"></p>
+      <p>Every machine must rejoin. Re-run <code>./init.sh</code> on the mailbox host to restore the console's invite and prune and to get a new admin invite. The audit log is kept.</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="flush-close">[ CLOSE ]</button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title">
     <h2 id="shortcuts-title">Keyboard shortcuts</h2>
     <table class="data">
       <tbody>
-        <tr><td><kbd>1</kbd>-<kbd>7</kbd></td><td>Switch page</td></tr>
+        <tr><td><kbd>1</kbd>-<kbd>6</kbd></td><td>Switch page (Mailboxes, Sessions, Activity, Search, Requests, System)</td></tr>
         <tr><td><kbd>/</kbd></td><td>Focus search</td></tr>
         <tr><td><kbd>r</kbd></td><td>Refresh now</td></tr>
         <tr><td><kbd>s</kbd></td><td>Settings</td></tr>
@@ -218,12 +240,22 @@
     <form method="dialog"><button class="btn">[ CLOSE ]</button></form>
   </dialog>
 
+  <dialog id="prune-dialog" aria-labelledby="prune-title">
+    <h2 id="prune-title">Prune sessions</h2>
+    <p id="prune-text"></p>
+    <p class="prune-warning">Permanent: this deletes each session named above with its credentials, grants and expired invites, the mailboxes it owns with every message in them, and the messages it sent to other mailboxes. It cannot be undone.</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="prune-cancel">[ CANCEL ]</button>
+      <button type="button" class="btn btn-danger" id="prune-confirm">[ PRUNE ]</button>
+    </div>
+  </dialog>
+
   <dialog id="about-dialog" aria-labelledby="about-title">
     <h2 id="about-title">About</h2>
     <pre class="ascii-frame" id="about-text">+--------------------------------------------+
 | A2A MAILBOX // OPERATOR CONSOLE            |
-| Read-only view of mailboxes, sessions,     |
-| activity and requests.                     |
+| Mailboxes, sessions, activity and requests.|
+| Invites and session prune go via the API.  |
 |                                            |
 | Access:     OPERATOR TOKEN                 |
 | Data:       READ-ONLY MOUNT                |
@@ -234,10 +266,19 @@
 
 <!-- ===== Templates ===== -->
 
+<template id="tpl-session-link">
+  <a class="session-link" href="#"></a>
+</template>
+
+<template id="tpl-mailbox-id-link">
+  <a class="mailbox-id-link" href="#"></a>
+</template>
+
 <template id="tpl-alert-row">
   <div class="alert-row" role="alert">
     <span class="alert-level"></span>
     <span class="alert-text"></span>
+    <span class="alert-session"></span>
     <a class="alert-link" href="#"></a>
   </div>
 </template>
@@ -304,6 +345,7 @@
     <td class="session-status"></td>
     <td class="session-created"></td>
     <td><time class="session-seen"></time></td>
+    <td class="session-actions"><button type="button" class="btn btn-danger session-prune" hidden>[ PRUNE ]</button></td>
   </tr>
 </template>
 
@@ -322,7 +364,7 @@
 
 <template id="tpl-search-hit">
   <article class="search-hit">
-    <header><a class="hit-mailbox" href="#"></a> <time class="hit-time"></time></header>
+    <header><a class="hit-mailbox" href="#"></a> <span class="hit-sender"></span> <time class="hit-time"></time></header>
     <pre class="hit-snippet"></pre>
   </article>
 </template>

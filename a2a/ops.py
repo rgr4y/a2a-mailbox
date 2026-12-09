@@ -82,6 +82,43 @@ def revoke_file(store, path):
         identity.revoke(db, token)
 
 
+def prune_session(store, session, now_ms=None):
+    """Delete a dead session and everything that references it: 'pruned', 'unknown' or 'active'
+    (an unrevoked credential or a pending invite)."""
+    now_ms = time_ns()//1_000_000 if now_ms is None else now_ms
+    with closing(registry.connect(store.path)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute('SELECT 1 FROM logical_sessions WHERE id=?', (session,)).fetchone() is None:
+            return 'unknown'
+        if not delivery.is_dead(db, session, now_ms):
+            return 'active'
+        delivery.delete_session(db, session)
+        return 'pruned'
+
+
+def prune_dead(store, now_ms=None):
+    """Delete every session with no unrevoked credential and no pending invite; returns their IDs."""
+    now_ms = time_ns()//1_000_000 if now_ms is None else now_ms
+    with closing(registry.connect(store.path)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        pruned = delivery.dead_sessions(db, now_ms)
+        for session in pruned:
+            delivery.delete_session(db, session)
+        return pruned
+
+
+def session_exists(store, session):
+    with closing(registry.connect(store.path)) as db:
+        return db.execute('SELECT 1 FROM logical_sessions WHERE id=?', (session,)).fetchone() is not None
+
+
+def flush(store):
+    """Wipe every row of mail.sqlite, schema kept; returns the counts from before."""
+    with closing(registry.connect(store.path)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        return delivery.flush(db)
+
+
 def exists():
     print('exists',file=sys.stderr)
     return 3
@@ -96,11 +133,14 @@ def main():
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('init')
     for action, fields in (('register',('agent','session')),('allow',('owner','peer')),
-                           ('issue',('session','file')),('revoke',('file',)),('admin',('session',))):
+                           ('issue',('session','file')),('revoke',('file',)),('admin',('session',)),
+                           ('prune-session',('session',)),('prune-dead',()),('session-exists',('session',)),
+                           ('flush',())):
         command = commands.add_parser(action)
         for field in fields:
             command.add_argument(field,type=Path if field=='file' else str)
     commands.choices['register'].add_argument('--admin',action='store_true')
+    commands.choices['flush'].add_argument('--yes',action='store_true',help='required: deletes every session, mailbox and message')
     command = commands.add_parser('invite')
     for field in ('agent','session','origin'):
         command.add_argument(field)
@@ -130,6 +170,27 @@ def main():
             print('unknown',file=sys.stderr)
             sys.exit(4)
         print(f'admin {cfg.session}')
+    elif cfg.action == 'prune-session':
+        outcome = prune_session(store,cfg.session)
+        if outcome != 'pruned':
+            print(outcome,file=sys.stderr)
+            sys.exit(4 if outcome == 'unknown' else 5)
+        print(f'pruned {cfg.session}')
+    elif cfg.action == 'prune-dead':
+        pruned = prune_dead(store)
+        for session in pruned:
+            print(f'pruned {session}')
+        print(f'{len(pruned)} pruned')
+    elif cfg.action == 'session-exists':
+        if not session_exists(store,cfg.session):
+            print('unknown',file=sys.stderr)
+            sys.exit(4)
+    elif cfg.action == 'flush':
+        if not cfg.yes:
+            print('refusing to flush without --yes',file=sys.stderr)
+            sys.exit(2)
+        counts = flush(store)
+        print('flushed ' + ' '.join(f'{k}={v}' for k, v in counts.items()))
     elif cfg.action == 'allow':
         allow(store,cfg.owner,cfg.peer)
     elif cfg.action == 'issue':

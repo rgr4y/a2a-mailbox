@@ -183,3 +183,28 @@
   - Live check on lenny: `git pull && ./init.sh --admin-session rob-claude`, `claude plugin update a2a-mailbox@a2a-local` on each client, `/a2a-mailbox:invite laptop2`, join, then `send_to`.
   - Deferred minors: the plugin's per-session state files are never pruned; the client/server clock difference affects only a session's first notice window; `seen` is dropped on any error, not just 4xx; the migration's ALTER can race between two processes; the remaining skill and docs polish.
   - Earlier items still open: delete `~/stacks/.a2a-console.old`; smoke-test leftover sessions; `ops revoke-session` and renaming sessions.
+
+## 2026-12-09 — Console cleanup: prune, flush, clickable IDs
+
+- **Outcome:** branch `console-cleanup` merged (17 commits).
+  - **Server:**
+    - Admin-only `DELETE /v1/sessions/{id}` and `POST /v1/sessions/prune`. A session is "dead" when it has no unrevoked credential and no unused, unexpired invite.
+    - The delete cascade covers every table that references a session. A pruned session's messages in other sessions' mailboxes are deleted too, because of foreign keys.
+    - Admin-only `POST /v1/admin/flush` with body `{"confirm":"FLUSH"}`. It wipes every table in mail.sqlite; `sqlite_*` tables are kept so seq is never reused. audit.sqlite is kept.
+  - **ops:** `prune-session`, `prune-dead`, `flush --yes`, `session-exists`.
+  - **init.sh:** recovers after a flush: a stale `console/mailbox.token` is re-issued. `--admin-session` with a missing session falls back to a master invite.
+  - **Console:**
+    - Prune buttons on the Sessions tab, per row and "all dead", with a confirm.
+    - `[ FLUSH DATABASE ]` in Settings with a typed confirm.
+    - Every session and mailbox ID is a link.
+    - Overview merged into Mailboxes, with alerts shown as a strip; 6 tabs.
+    - All writes go through the mailbox admin API using `console/mailbox.token`.
+- **Verification:**
+  - Full suite 196 OK (6 browser tests skipped without playwright); with playwright, 6 OK.
+  - Contract OK; lint and shellcheck clean.
+  - Reviews: branch review approved; flush review approved; minors fixed.
+- **Follow-up:**
+  - The lenny live check is still pending for both branches.
+  - `ops` prune and flush write no audit rows.
+  - Bulk prune audits a count, not IDs.
+  - The bulk confirm lists the dead sessions from the last poll.

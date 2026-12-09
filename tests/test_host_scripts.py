@@ -12,6 +12,7 @@ DOCKER = '''#!/bin/sh
 echo "$*" >> "$STUB_LOG"
 case "$*" in
   *"a2a.console issue /console-init/operator.token"*) echo SECRET > console/operator.token; chmod 644 console/operator.token ;;
+  *"a2a.ops session-exists"*) [ -z "${STUB_SESSION_GONE:-}" ] || { echo unknown >&2; exit 4; } ;;
   *"a2a.ops register"*) [ -z "${STUB_REGISTERED:-}" ] || { echo exists >&2; exit 3; } ;;
   *"a2a.ops admin"*)
     [ -z "${STUB_ADMIN_UNKNOWN:-}" ] || { echo unknown >&2; exit 4; }
@@ -131,6 +132,7 @@ class HostScriptTest(unittest.TestCase):
         self.assertNotEqual(token, 'KEEP\n')
         calls = self.calls()
         self.assertFalse(any('a2a.console issue' in c or 'a2a.ops issue' in c or 'a2a.ops register' in c for c in calls))
+        self.assertIn('compose exec -T mailbox python -m a2a.ops session-exists console', calls)
         invites = [c for c in calls if 'a2a.ops invite' in c]
         self.assertEqual(len(invites), 2)
         self.assertIn('invite --admin rob master ', invites[0])
@@ -209,11 +211,33 @@ class HostScriptTest(unittest.TestCase):
         rerun = self.run_script('init.sh', '--admin-session', 'laptop')  # origin from .env
         self.assertEqual(rerun.returncode, 0, rerun.stderr)
 
-    def test_init_admin_session_unknown_fails(self):
+    def test_init_admin_session_unknown_falls_back_to_master_invite(self):
+        # E.g. after a flush: the named session is gone, so mint an admin invite instead.
         res = self.run_script('init.sh', '--admin-session', 'ghost', 'https://mb.example:8444', env={'STUB_ADMIN_UNKNOWN': '1'})
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn('ghost', res.stderr)
-        self.assertEqual(res.stdout, '')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn('no session named ghost', res.stderr)
+        self.assertIn('admin invite', res.stderr)
+        self.assertTrue(any('a2a.ops invite --admin rob master https://mb.example:8444' in c for c in self.calls()))
+        self.assertIn('Invite (expires in 60 min', res.stdout)
+
+    def test_init_reissues_console_token_when_session_is_gone(self):
+        self.run_script('init.sh', 'https://mb.example:8444')
+        token = self.work / 'console' / 'mailbox.token'
+        token.write_text('STALE\n')
+        token.chmod(0o600)
+        self.log.write_text('')
+        res = self.run_script('init.sh', env={'STUB_SESSION_GONE': '1'})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = self.calls()
+        exists = 'compose exec -T mailbox python -m a2a.ops session-exists console'
+        register = 'compose exec -T mailbox python -m a2a.ops register --admin console console'
+        issue = 'compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token'
+        self.assertIn(exists, calls)
+        self.assertLess(calls.index(exists), calls.index(register))
+        self.assertLess(calls.index(register), calls.index(issue))
+        self.assertEqual(token.read_text(), 'SECRET\n')
+        self.assertEqual(token.stat().st_mode & 0o777, 0o600)
+        self.assertIn('console session is gone', res.stderr)
 
     def test_init_admin_session_rejects_bad_usage(self):
         for args in (['--admin-session'], ['--admin-session', 'bad name'], ['--admin-session', 'x', 'https://a.example', 'extra'],

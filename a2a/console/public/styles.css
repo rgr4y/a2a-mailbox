@@ -633,16 +633,16 @@ table.data tbody tr {
   transition: background var(--t), box-shadow var(--t);
 }
 
-table.data tbody tr:has(a) {
+table.data tbody tr.mailbox-row {
   cursor: pointer;
 }
 
-table.data tbody tr:has(a):hover {
+table.data tbody tr.mailbox-row:hover {
   background: var(--bg-hover);
   box-shadow: inset 2px 0 0 var(--link);
 }
 
-table.data tbody tr:has(a):hover a {
+table.data tbody tr.mailbox-row:hover a {
   color: var(--link-hover);
   text-decoration-color: currentColor;
 }
@@ -740,6 +740,75 @@ table.grants td.grant-cell {
 .invite-field input {
   flex: 1;
   min-width: 0;
+}
+
+/* ===== Session prune ===== */
+.btn-danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.btn-danger:hover,
+.btn-danger:active {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--bg-void);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.danger-zone {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--bad);
+}
+
+#flush-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#flush-ask label {
+  color: var(--ink-dim);
+  font-size: var(--fs-sm);
+}
+
+#prune-error {
+  margin-bottom: var(--gap);
+}
+
+table.data td.session-actions {
+  text-align: right;
+}
+
+.session-prune {
+  padding: 2px 8px;
+}
+
+.prune-warning {
+  color: var(--bad);
+  font-size: var(--fs-sm);
+}
+
+.dialog-actions {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ===== Mailbox detail & messages ===== */

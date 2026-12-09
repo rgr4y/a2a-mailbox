@@ -2,6 +2,7 @@
 # One-command host setup: start the mailbox and console, create the console
 # tokens, and print an admin invite for your main Claude session.
 # Safe to re-run: restarts the stack, keeps state and tokens, uses a new name.
+# After a database flush, re-running it re-issues the console token and a new admin invite.
 set -eu
 
 usage() {
@@ -16,7 +17,8 @@ usage: ./init.sh [ORIGIN] [NAME]
 
   --admin-session SESSION
           promote an already-joined session to admin instead of minting a new
-          admin invite (for servers set up before admin existed)
+          admin invite (for servers set up before admin existed); if no such
+          session exists (e.g. after a flush), mints the admin invite anyway
 
 Run on the mailbox host, from the Compose project directory. Needs docker.
 Prints a one-time admin invite URL and the /a2a-mailbox:join command to paste.
@@ -121,8 +123,17 @@ fi
 
 say "[5/6] console mailbox token"
 if [ -f console/mailbox.token ]; then
-  say "      kept existing console/mailbox.token"
-else
+  # The token outlives a database flush; the console session does not.
+  rc=0
+  docker compose exec -T mailbox python -m a2a.ops session-exists console >"$log" 2>&1 || rc=$?
+  case $rc in
+    0) say "      kept existing console/mailbox.token" ;;
+    4) say "      console session is gone (database flushed?): issuing a new console/mailbox.token"
+       rm -f console/mailbox.token ;;
+    *) cat "$log" >&2; die "could not check the console session" ;;
+  esac
+fi
+if [ ! -f console/mailbox.token ]; then
   rc=0
   docker compose exec -T mailbox python -m a2a.ops register --admin console console >"$log" 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || { cat "$log" >&2; die "could not register console session"; }
@@ -141,13 +152,17 @@ if [ -n "$admin_session" ]; then
   say "[6/6] promoting $admin_session to admin"
   rc=0
   docker compose exec -T mailbox python -m a2a.ops admin "$admin_session" >"$log" 2>&1 || rc=$?
-  [ "$rc" -ne 4 ] || die "no session named $admin_session on this server; /a2a-mailbox:doctor in that session shows its name"
-  [ "$rc" -eq 0 ] || { cat "$log" >&2; die "could not promote $admin_session"; }
-  cat <<OUT
+  if [ "$rc" -eq 4 ]; then
+    # E.g. after a database flush. /a2a-mailbox:doctor in that session shows its name.
+    say "      no session named $admin_session on this server (flushed?): minting a new admin invite instead"
+  else
+    [ "$rc" -eq 0 ] || { cat "$log" >&2; die "could not promote $admin_session"; }
+    cat <<OUT
 Promoted $admin_session to admin. Run /a2a-mailbox:invite <name> in that session.
 Console: $console_url  (token: ./console/operator.token)
 OUT
-  exit 0
+    exit 0
+  fi
 fi
 
 say "[6/6] creating admin invite for $name"

@@ -48,6 +48,8 @@ docker compose exec -T mailbox python -m a2a.ops issue REVIEW_SESSION /state/rev
 
 Replace the uppercase labels with registered IDs. `register` exits 3 (prints `exists`) if the session is already registered; `register --admin` makes an admin session, which can create invites; `ops admin SESSION` promotes an existing one (prints `admin SESSION`, or exits 4 with `unknown` if there is no such session). By default every enrolled session may open a mailbox with any other, so `allow` is optional. It matters only under `A2A_REQUIRE_GRANTS=1` (see Settings), where it grants one logical session the right to invite the other at mailbox creation; the coordinator must already be registered. `issue` creates a new `0600` file without printing the token. Provision the file to the intended client through a protected channel without putting its contents in a prompt, environment dump, shell argument, or log. To rotate, issue to a new file for the same logical session, provision and verify it, then use `docker compose exec -T mailbox python -m a2a.ops revoke /state/reviewer.token`. Remove the revoked token file locally and from the client. Revocation does not close existing mailboxes.
 
+To delete sessions that hold no unrevoked credential and no pending invite (revoked, or invited and the invite expired unused), use the console's Sessions tab (**PRUNE** per row, **PRUNE ALL DEAD**), or `ops prune-session SESSION` (prints `pruned SESSION`; exits 4 `unknown`, 5 `active` for an active credential or pending invite) and `ops prune-dead` (one `pruned SESSION` line each, then a count). Pruning is permanent: it removes the session's credentials, grants, expired invites, the mailboxes it owns with every message in them, and the messages it sent to other sessions' mailboxes (with their receipts). A session invited less than 60 minutes ago is left alone until its invite is used or expires. The API routes are admin-only `DELETE /v1/sessions/{id}` and `POST /v1/sessions/prune` (see `contract/v1/README.md`).
+
 ## Invite a machine
 
 Normally no shell is needed:
@@ -79,6 +81,21 @@ Back up `state/mail.sqlite` and `state/cursor.key` to a private target. Stop the
 
 The service prunes inactive temporary mailboxes each minute; the API denies access at the cutoff even before pruning. Sticky mailboxes are not pruned. Run the disposable deployment smoke on the service host with `python3 -m scripts.smoke_https https://mailbox.example.net:8444`. It restarts only the mailbox service, closes its temporary mailbox, and revokes its test credentials. It does not verify the Claude plugin or PR review workflow.
 
+## Flush
+
+A flush wipes `state/mail.sqlite`: every session (admins and the console's own included), credential, grant, invite, mailbox, message and receipt. The schema stays, and so does `state/audit.sqlite`. Back up first (see above) if you might want any of it back.
+
+- Console: Settings, **FLUSH DATABASE**, then type `FLUSH` to confirm. It posts to `POST /api/flush`, which calls the admin-only `POST /v1/admin/flush` with `{"confirm":"FLUSH"}`.
+- Shell: `docker compose exec -T mailbox python -m a2a.ops flush --yes` (prints `flushed sessions=N mailboxes=M messages=K`; without `--yes` it refuses with exit 2).
+
+To recover:
+
+1. On the mailbox host, in the Compose directory, run `./init.sh`. `console/mailbox.token` still exists but its session is gone; init.sh notices (`ops session-exists console` exits 4), drops the stale token, and registers and issues a new one. The console's invite and prune work again. It also prints a new admin invite. `./init.sh --admin-session NAME` does the same if `NAME` no longer exists.
+2. Paste the admin invite's join line into your main Claude session.
+3. Re-invite every other machine (`/a2a-mailbox:invite NAME` or the console's **Invite machine**). Their old tokens no longer authenticate.
+
+The console operator token (`console/operator.token`) is separate from the mailbox database and survives a flush.
+
 ## Operator console (opt-in)
 
 The operator console runs as an opt-in Compose profile (`profiles: [console]`), so bare `docker compose up -d --build` stays API-only. It binds to host loopback `127.0.0.1:8092` and mounts `./state:/state:ro` and `./console:/console:ro`.
@@ -102,7 +119,7 @@ docker compose --profile console run --rm -v ./console:/console:rw console \
 
 Remove the revoked token file afterward. Active cookies for that operator are rejected on the next request.
 
-`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the Invite machine form. The console ignores it unless it is a regular file with mode `0600` or tighter; the form then returns `invites_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`.
+`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the Invite machine form, the prune buttons and the flush. The console ignores it unless it is a regular file with mode `0600` or tighter; invites then return `invites_unavailable`, and prunes and flush `admin_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`.
 
 ### Start and stop
 
