@@ -481,7 +481,7 @@ def rpc(req):
     if method == 'initialize':
         version = req.get('params',{}).get('protocolVersion')
         response['result'] = {'protocolVersion':version if version in ('2024-11-05','2025-03-26','2025-06-18','2025-11-25') else '2025-11-25',
-                              'capabilities':{'tools':{}},'serverInfo':{'name':'a2a-mailbox','version':'0.3.1'}}
+                              'capabilities':{'tools':{}},'serverInfo':{'name':'a2a-mailbox','version':'0.4.0'}}
     elif method == 'ping':
         response['result'] = {}
     elif method == 'tools/list':

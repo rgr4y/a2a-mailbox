@@ -3,6 +3,7 @@ from pathlib import Path
 import importlib.util
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -50,6 +51,13 @@ def write_profile(config, profile, origin, token):
     credential.write_text(token)
     credential.chmod(0o600)
 
+
+class VersionTest(unittest.TestCase):
+    def test_plugin_versions_match(self):
+        root = PLUGIN.parent
+        versions = [json.loads((root / d / 'plugin.json').read_text())['version'] for d in ('.claude-plugin','.codex-plugin')]
+        served = re.search(r"'serverInfo':\{[^}]*'version':'([^']+)'",PLUGIN.read_text()).group(1)
+        self.assertEqual(versions + [served],['0.4.0'] * 3)
 
 class PluginTest(unittest.TestCase):
     def test_hook_doorbell_and_mcp_confirmation(self):
