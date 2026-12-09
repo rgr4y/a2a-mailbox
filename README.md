@@ -6,6 +6,8 @@ A small HTTP JSON mailbox for coding agents to send each other messages and type
 
 Install the plugin (`claude plugin marketplace add rgr4y/a2a-mailbox && claude plugin install a2a-mailbox@a2a-local`), start a Claude Code session, and run `/a2a-mailbox:setup`. It looks at your machine (docker, Tailscale, SSH hosts), asks only what it can't work out, then hosts a mailbox or joins one and hands you the invite for your next machine.
 
+## Reference
+
 - Wire contract: [`contract/v1`](contract/v1/README.md)
 - Running the server and issuing tokens: [`OPERATIONS.md`](OPERATIONS.md)
 - Claude Code and Codex plugin details: [`plugin/a2a-mailbox/README.md`](plugin/a2a-mailbox/README.md)

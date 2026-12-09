@@ -66,6 +66,8 @@ class VersionTest(unittest.TestCase):
         self.assertIn('description:', front)
         for word in ('init.sh', 'join', 'tailscale serve', 'doctor', 'invite'):
             self.assertIn(word, text)
+        self.assertNotIn('http://localhost', text)
+        self.assertIn('--ff-only', text)
 
 class PluginTest(unittest.TestCase):
     def test_hook_doorbell_and_mcp_confirmation(self):
