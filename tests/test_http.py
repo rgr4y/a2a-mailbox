@@ -344,3 +344,34 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.request('GET',f'/mailboxes/{mine["id"]}/messages','b'),(404,{'code':'not_found'}))
         _, boxes = self.request('GET','/mailboxes','b')
         self.assertEqual([m['participants'] for m in boxes['items']],[['b','c']])
+
+    def test_admin_flush_wipes_mail_db_and_keeps_schema(self):
+        self.make_admin()
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        store = audit.AuditStore(Path(temp.name)/'audit.sqlite',level='full')
+        store.install()
+        self.serve(public_origin=ORIGIN,audit_store=store)
+        _, box = self.request('POST','/mailboxes',key='k1',body={'type':'temporary','participants':['b']})
+        _, msg = self.request('POST',f'/mailboxes/{box["id"]}/messages','b',key='m1',body={'text':'hi'})
+        self.request('POST',f'/mailboxes/{box["id"]}/messages/{msg["id"]}/ack',key='a1',body={})
+        self.request('POST','/invites',key='i1',body={'name':'laptop2'})
+        self.assertEqual(self.request('POST','/admin/flush','b',body={'confirm':'FLUSH'}),(403,{'code':'forbidden'}))
+        for bad in ({}, {'confirm':'flush'}, {'confirm':'FLUSH','x':1}, {'confirm':True}):
+            self.assertEqual(self.request('POST','/admin/flush',body=bad),(400,{'code':'invalid_request'}),bad)
+        self.assertEqual(self.raw('POST','/admin/flush')[0],400)
+        self.assertEqual(self.raw('POST','/admin/flush?x=1',body={'confirm':'FLUSH'})[0],400)
+        with closing(registry.connect(self.store.path)) as db:
+            tables = sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
+        self.assertEqual(self.request('POST','/admin/flush',body={'confirm':'FLUSH'}),
+                         (200,{'flushed':True,'sessions':4,'mailboxes':1,'messages':1}))
+        with closing(registry.connect(self.store.path)) as db:
+            self.assertEqual(sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")),tables)
+            self.assertEqual({t: db.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in tables},{t: 0 for t in tables})
+        # The caller's own credential went with everything else.
+        self.assertEqual(self.request('GET','/session'),(401,{'code':'unauthenticated'}))
+        self.assertEqual(self.audit[-2],{'actor':'a','action':'flush','target':None,'outcome':'200'})
+        with closing(sqlite3.connect(store.path)) as db:
+            actions = [r[0] for r in db.execute('SELECT action FROM requests ORDER BY seq')]
+        self.assertIn('flush',actions)
+        self.assertIn('send',actions)  # audit history survives the flush

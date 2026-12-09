@@ -29,13 +29,14 @@ ROUTES = [(method, re.compile(path), action, schema) for method,path,action,sche
     ('POST',rf'/v1/mailboxes/{ID}/close','close','Empty'),
     ('DELETE',rf'/v1/sessions/{ID}','prune_session',None),
     ('POST',r'/v1/sessions/prune','prune_sessions','Empty'),
+    ('POST',r'/v1/admin/flush','flush','FlushRequest'),
 )]
-ADMIN = {'invite','prune_session','prune_sessions'}
-# Session deletes are idempotent by nature: no Idempotency-Key, no query string.
-KEYLESS = {'prune_session','prune_sessions'}
+ADMIN = {'invite','prune_session','prune_sessions','flush'}
+# Deletes are idempotent by nature (and a flush wipes the key table): no Idempotency-Key, no query string.
+KEYLESS = {'prune_session','prune_sessions','flush'}
 SCHEMA = json.loads((Path(__file__).resolve().parent.parent / 'contract/v1/schema.json').read_bytes())
 VALIDATORS = {name: Draft202012Validator({**SCHEMA, '$ref': f'#/$defs/{name}'})
-              for name in ('PageQuery','Open','Send','Empty','Enroll','InviteRequest')}
+              for name in ('PageQuery','Open','Send','Empty','Enroll','InviteRequest','FlushRequest')}
 LOG = logging.getLogger('a2a.audit')
 
 
@@ -265,6 +266,8 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
                             status, result = prune_session(db,actor,target,now)
                         elif action == 'prune_sessions':
                             status, result = prune_dead(db,actor,now)
+                        elif action == 'flush':
+                            status, result = 200, {'flushed':True,**delivery.flush(db)}
                         else:
                             status, result = store.run(db,actor,action,now,mailbox=target,message=message,**args)
                         if action == 'open':

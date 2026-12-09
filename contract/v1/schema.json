@@ -378,6 +378,45 @@
       ],
       "additionalProperties": false
     },
+    "FlushRequest": {
+      "type": "object",
+      "properties": {
+        "confirm": {
+          "const": "FLUSH"
+        }
+      },
+      "required": [
+        "confirm"
+      ],
+      "additionalProperties": false
+    },
+    "FlushResult": {
+      "type": "object",
+      "properties": {
+        "flushed": {
+          "const": true
+        },
+        "sessions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mailboxes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "messages": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "flushed",
+        "sessions",
+        "mailboxes",
+        "messages"
+      ],
+      "additionalProperties": false
+    },
     "Receipt": {
       "type": "object",
       "properties": {

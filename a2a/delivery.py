@@ -242,3 +242,18 @@ def delete_session(db, session):
     ):
         db.execute(statement, {'s': session})
     return db.execute('DELETE FROM logical_sessions WHERE id=:s', {'s': session}).rowcount == 1
+
+
+def flush(db):
+    """Delete every row of every table in the mail DB, schema kept. The caller holds BEGIN IMMEDIATE.
+    Tables come from sqlite_master so future ones are covered. Foreign keys are checked at commit,
+    when every table is empty, so the delete order does not matter. Returns the counts before."""
+    if not db.in_transaction:
+        raise RuntimeError('flush requires a transaction')
+    counts = {name: db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+              for name, table in (('sessions', 'logical_sessions'), ('mailboxes', 'mailboxes'), ('messages', 'messages'))}
+    db.execute('PRAGMA defer_foreign_keys = ON')
+    tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+    for table in tables:
+        db.execute(f'DELETE FROM "{table}"')
+    return counts
