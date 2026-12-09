@@ -18,10 +18,12 @@
 
 On the mailbox host, in the Compose project directory:
 
-1. `git pull --ff-only`, then `./init.sh --admin-session <your session>`. It reuses `.env`, restarts the stack and makes your existing session an admin, so it can run `/a2a-mailbox:invite`. Plain `./init.sh` also upgrades, but prints a new admin invite you may not need.
-2. Check `A2A_UID`/`A2A_GID` in `.env`. If they were missing, init.sh set them to the owner of `state/` and said so.
-3. Grants are now off by default. Set `A2A_REQUIRE_GRANTS=1` in `.env` and run `docker compose up -d` if you want them back.
+1. Grants are now off by default. If you want them, set `A2A_REQUIRE_GRANTS=1` in `.env` first, so the restart below keeps them.
+2. `git pull --ff-only`, then `./init.sh --admin-session <your session>`. It reuses `.env`, restarts the stack and makes your existing session an admin, so it can run `/a2a-mailbox:invite`. Plain `./init.sh` also upgrades, but prints a new admin invite you may not need.
+3. Check `A2A_UID`/`A2A_GID` in `.env`. If they were missing, init.sh set them to the owner of `state/` (never root) and said so.
 4. Update the plugin to 0.4.0 on every client: `claude plugin update a2a-mailbox@a2a-local`. Older clients don't hear `send_to` conversations.
+
+Mail that is unread at upgrade time won't ring the doorbell; read it with the mailbox skill (`bound`, then `read`).
 
 ## Start and stop
 
