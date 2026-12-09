@@ -214,3 +214,29 @@
 - [ ] README "Get started": `./init.sh <origin>` on the host, then paste the join command. Inviting more machines goes through the master session or the console. The curl fallback is for machines without the plugin. Remove every `docker compose exec` from the normal path. Keep the manual ops commands under "Advanced / recovery".
 - [ ] OPERATIONS: `init.sh`, console invites, `A2A_REQUIRE_GRANTS`, `A2A_PUBLIC_ORIGIN`.
 - [ ] Live check on lenny, with Rob present: `git pull && ./init.sh`; join from the master session; `/a2a-mailbox:invite laptop2`; join elsewhere; `send_to`. Record the results in PROGRESS.md in the final commit.
+
+### Task 10: `/a2a-mailbox:setup` wizard (added by Rob, 2026-12-09)
+
+**Files:** `plugin/a2a-mailbox/skills/setup/SKILL.md` (new); `plugin/a2a-mailbox/bridge.py` only if a read-only `probe` tool is needed; `tests/test_plugin.py`; `README.md` (lead with this)
+
+**Interfaces:**
+- Consumes: `init.sh` (Task 7), the `join` tool (Task 3), the `doctor` tool.
+- Produces: the skill `/a2a-mailbox:setup`. Run in any Claude session with the plugin, the agent:
+  1. **Explores before asking anything.**
+     - Runs `doctor`. If it's already joined, it says so and offers `/a2a-mailbox:invite` instead.
+     - Checks `command -v docker`, `command -v uv` and `command -v tailscale`, and `tailscale status --json` for the tailnet DNS name.
+     - Checks whether an `A2A_PUBLIC_ORIGIN` is already known in a nearby stack `.env`.
+     - Lists the SSH hosts in `~/.ssh/config` (names only).
+  2. **Asks only what it couldn't decide,** one question at a time, each with a recommended default:
+     - Where should the mailbox run? Options: this machine, an SSH host, or join an existing server via an invite.
+     - Should the operator console run? Default yes.
+     - Which public origin should other machines use? Default the Tailscale HTTPS name when present; otherwise LAN or localhost, with a warning that other machines can't reach localhost.
+  3. **Acts.**
+     - Hosting: clone or pull the repo into `~/stacks/a2a-mailbox` on the chosen machine (over SSH if remote), then run `./init.sh <origin>`. If Tailscale is present and the user agrees, run `tailscale serve --bg --https=8444 http://127.0.0.1:8091` and the same with 8445 → 8092.
+     - Joining: ask for the invite URL and call `join`.
+  4. **Finishes with exactly:** the invite URL, the `/a2a-mailbox:join <url>` line, and the console URL. The skill never prints tokens.
+- Front-matter: `disable-model-invocation: true`. The skill text must be short, imperative, and say what to detect before asking.
+
+- [ ] Test: `test_setup_skill_present_and_user_only` checks the front-matter flags and that the skill mentions `init.sh`, `join` and `tailscale serve`.
+- [ ] Manual check: run `/a2a-mailbox:setup` in a scratch session against a throwaway host directory (Rob present).
+- [ ] Commit: "Add /a2a-mailbox:setup wizard".
