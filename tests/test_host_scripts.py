@@ -153,6 +153,29 @@ class HostScriptTest(unittest.TestCase):
         self.assertIn('A2A_UID=1234\n', (self.work / '.env').read_text())
         self.assertNotIn('owner of state/', res.stderr)
 
+    def test_init_root_owned_state_keeps_own_uid_and_warns(self):
+        (self.bin / 'stat').write_text('#!/bin/sh\necho "0 0"\n')
+        (self.bin / 'stat').chmod(0o755)
+        res = self.run_script('init.sh', 'https://mb.example:8444')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        env = (self.work / '.env').read_text()
+        self.assertIn(f'A2A_UID={os.getuid()}\n', env)
+        self.assertIn(f'A2A_GID={os.getgid()}\n', env)
+        self.assertIn('warning', res.stderr)
+        self.assertIn('root', res.stderr)
+
+    def test_init_chmod_failure_names_owner(self):
+        (self.bin / 'stat').write_text('#!/bin/sh\necho "1234 5678"\n')
+        (self.bin / 'chmod').write_text('#!/bin/sh\ncase "$*" in "700 state console") exit 1 ;; esac\nexec /bin/chmod "$@"\n')
+        for name in ('stat', 'chmod'):
+            (self.bin / name).chmod(0o755)
+        res = self.run_script('init.sh', 'https://mb.example:8444')
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('state/', res.stderr)
+        self.assertIn('1234', res.stderr)
+        self.assertIn(f'uid {os.getuid()}', res.stderr)
+        self.assertNotIn('compose up', ' '.join(self.calls()))
+
     def test_init_warns_when_origin_unreachable(self):
         res = self.run_script('init.sh', 'https://mb.example:8444')
         self.assertNotIn('warning', res.stderr)

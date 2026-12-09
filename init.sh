@@ -44,6 +44,10 @@ cd "$(dirname "$0")"
 command -v docker >/dev/null 2>&1 || die "docker not found on PATH"
 command -v curl >/dev/null 2>&1 || die "curl not found on PATH"
 
+owner_of() { # "UID GID" of a path, or nothing: GNU stat -c, else BSD stat -f
+  o=$(stat -c '%u %g' "$1" 2>/dev/null || stat -f '%u %g' "$1" 2>/dev/null || true)
+  case $o in *[!0-9\ ]*|'') ;; *) printf '%s\n' "$o" ;; esac
+}
 env_get() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -1 || true; }
 env_set() { # KEY VALUE: replace or append in .env, keeping mode
   touch .env
@@ -67,10 +71,11 @@ env_set A2A_PUBLIC_ORIGIN "$origin"
 [ -n "$(env_get COMPOSE_PROFILES)" ] || env_set COMPOSE_PROFILES console
 uid=$(id -u) gid=$(id -g)
 if [ -d state ] && { [ -z "$(env_get A2A_UID)" ] || [ -z "$(env_get A2A_GID)" ]; }; then
-  # An existing server: keep running as whoever owns its data. GNU stat -c, else BSD stat -f.
-  owner=$(stat -c '%u %g' state 2>/dev/null || stat -f '%u %g' state 2>/dev/null || true)
+  # An existing server: keep running as whoever owns its data, but never default to root.
+  owner=$(owner_of state)
   case $owner in
-    *[!0-9\ ]*|'') ;;
+    '') ;;
+    '0 '*) say "      warning: state/ is owned by root; A2A_UID/A2A_GID stay $uid:$gid (chown state/ or set them in .env)" ;;
     *) uid=${owner% *} gid=${owner#* }; say "      A2A_UID/A2A_GID default to the owner of state/ ($uid:$gid)" ;;
   esac
 fi
@@ -83,7 +88,11 @@ esac
 
 say "[2/6] creating state/ and console/ (0700)"
 mkdir -p state console
-chmod 700 state console
+chmod 700 state console 2>/dev/null || {
+  owner=$(owner_of state)
+  [ -n "$owner" ] || owner=unknown
+  die "cannot chmod 700 state/ console/: state/ is owned by uid ${owner% *}, you are uid $(id -u); run init.sh as that user or chown state/ console/"
+}
 
 say "[3/6] starting the stack (docker compose up -d --build)"
 log=$(mktemp "${TMPDIR:-/tmp}/a2a-init.XXXXXX")
