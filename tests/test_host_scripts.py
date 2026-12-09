@@ -11,9 +11,9 @@ URL = 'https://mb.example:8444/#CODE123'
 DOCKER = '''#!/bin/sh
 echo "$*" >> "$STUB_LOG"
 case "$*" in
-  *"a2a.console issue /console/operator.token"*) echo SECRET > console/operator.token; chmod 600 console/operator.token ;;
+  *"a2a.console issue /console-init/operator.token"*) echo SECRET > console/operator.token; chmod 644 console/operator.token ;;
   *"a2a.ops register"*) ;;
-  *"a2a.ops issue console /state/"*) all="$*"; f=state/${all##*/}; echo SECRET > "$f"; chmod 600 "$f" ;;
+  *"a2a.ops issue console /state/"*) all="$*"; f=state/${all##*/}; echo SECRET > "$f"; chmod 644 "$f" ;;
   *"a2a.ops invite"*)
     name=""; prev=""
     for a in "$@"; do
@@ -70,9 +70,11 @@ class HostScriptTest(unittest.TestCase):
         self.assertFalse((self.work / 'state' / 'console.mailbox.token').exists())
         calls = self.calls()
         self.assertIn('compose up -d --build', calls)
-        self.assertTrue(any('--profile console run --rm' in c and 'a2a.console issue /console/operator.token' in c for c in calls))
-        self.assertTrue(any('a2a.ops register' in c and 'console' in c for c in calls))
-        self.assertTrue(any('a2a.ops invite --admin rob master https://mb.example:8444' in c for c in calls))
+        self.assertIn('compose --profile console run --rm -v ./console:/console-init:rw console '
+                      'python -m a2a.console issue /console-init/operator.token --dir /console-init --label operator', calls)
+        self.assertIn('compose exec -T mailbox python -m a2a.ops register --admin console console', calls)
+        self.assertIn('compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token', calls)
+        self.assertIn('compose exec -T mailbox python -m a2a.ops invite --admin rob master https://mb.example:8444', calls)
         self.assertEqual(res.stdout.splitlines(), [
             'Invite (expires in 60 min, works once):', f'  {URL}',
             'Paste into your main Claude session:', f'  /a2a-mailbox:join {URL}',
@@ -87,6 +89,12 @@ class HostScriptTest(unittest.TestCase):
         self.assertIn('origin', res.stderr.lower())
         self.assertEqual(self.calls(), [])
         self.assertFalse((self.work / '.env').exists())
+
+    def test_init_rejects_bad_origin(self):
+        res = self.run_script('init.sh', 'mb.example:8444')
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('http', res.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_init_fails_when_api_never_comes_up(self):
         res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_HTTP': '000', 'A2A_INIT_WAIT': '1'})

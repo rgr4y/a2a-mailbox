@@ -57,6 +57,17 @@ class OpsTest(unittest.TestCase):
             with closing(registry.connect(store.path)) as db:
                 self.assertTrue(identity.is_admin(db, 'master'))
                 self.assertFalse(identity.is_admin(db, 'plain'))
+    def test_register_admin_flag_stored(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            with mock.patch.dict(os.environ, {'A2A_STATE': directory}):
+                for argv in (['register', '--admin', 'svc', 'console'], ['register', 'svc', 'plain']):
+                    with mock.patch('sys.argv', ['ops'] + argv):
+                        ops.main()
+            with closing(registry.connect(store.path)) as db:
+                self.assertTrue(identity.is_admin(db, 'console'))
+                self.assertFalse(identity.is_admin(db, 'plain'))
+
     def test_register_and_invite_conflict_exit_3_with_exists(self):
         with TemporaryDirectory() as directory:
             store = ops.bootstrap(Path(directory))

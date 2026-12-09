@@ -26,11 +26,12 @@ case "${1:-}" in -h|--help) usage ;; esac
 [ "$#" -le 2 ] || usage
 cd "$(dirname "$0")"
 command -v docker >/dev/null 2>&1 || die "docker not found on PATH"
+command -v curl >/dev/null 2>&1 || die "curl not found on PATH"
 
 env_get() { [ -f .env ] && sed -n "s/^$1=//p" .env | tail -1 || true; }
 env_set() { # KEY VALUE: replace or append in .env, keeping mode
   touch .env
-  { grep -v "^$1=" .env || true; echo "$1=$2"; } > .env.tmp && cat .env.tmp > .env && rm -f .env.tmp
+  { grep -v "^$1=" .env || true; printf '%s\n' "$1=$2"; } > .env.tmp && cat .env.tmp > .env && rm -f .env.tmp
 }
 
 origin=${1:-}
@@ -38,6 +39,10 @@ name=${2:-master}
 [ -n "$origin" ] || origin=$(env_get A2A_PUBLIC_ORIGIN)
 [ -n "$origin" ] || { echo "init.sh: first run needs the public origin" >&2; usage; }
 origin=${origin%/}
+case $origin in
+  http://?*|https://?*) ;;
+  *) echo "init.sh: ORIGIN must start with http:// or https:// (got: $origin)" >&2; usage ;;
+esac
 label=${USER:-$(id -un)}
 
 say "[1/6] configuring .env (origin $origin)"
@@ -60,7 +65,7 @@ trap 'rm -f "$log"' EXIT
 docker compose up -d --build >"$log" 2>&1 || { cat "$log" >&2; die "docker compose up failed"; }
 wait_s=${A2A_INIT_WAIT:-30}
 i=0
-until [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8091/v1/session 2>/dev/null || true)" = 401 ]; do
+until [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8091/v1/session 2>/dev/null || true)" = 401 ]; do
   i=$((i + 1))
   [ "$i" -le "$wait_s" ] || die "mailbox API on 127.0.0.1:8091 did not answer 401 within ${wait_s}s (docker compose logs mailbox)"
   sleep 1
@@ -70,9 +75,10 @@ say "[4/6] console operator token"
 if [ -f console/operator.token ]; then
   say "      kept existing console/operator.token"
 else
-  docker compose --profile console run --rm -v ./console:/console:rw console \
-    python -m a2a.console issue /console/operator.token --label operator >"$log" 2>&1 \
+  docker compose --profile console run --rm -v ./console:/console-init:rw console \
+    python -m a2a.console issue /console-init/operator.token --dir /console-init --label operator >"$log" 2>&1 \
     || { cat "$log" >&2; die "could not issue operator token"; }
+  chmod 600 console/operator.token
 fi
 
 say "[5/6] console mailbox token"
@@ -80,7 +86,7 @@ if [ -f console/mailbox.token ]; then
   say "      kept existing console/mailbox.token"
 else
   rc=0
-  docker compose exec -T mailbox python -m a2a.ops register console console >"$log" 2>&1 || rc=$?
+  docker compose exec -T mailbox python -m a2a.ops register --admin console console >"$log" 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || { cat "$log" >&2; die "could not register console session"; }
   rm -f state/console.mailbox.token
   docker compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token >"$log" 2>&1 \

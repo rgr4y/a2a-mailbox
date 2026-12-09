@@ -36,9 +36,9 @@ def bootstrap(root):
     return store
 
 
-def register(store, agent, session):
+def register(store, agent, session, admin=False):
     with closing(registry.connect(store.path)) as db, db:
-        identity.register(db, identity.Identity(agent, session))
+        identity.register(db, identity.Identity(agent, session), admin=admin)
 
 
 def invite(store, agent, session, origin, ttl_minutes=identity.INVITE_TTL_MINUTES, now_ms=None, admin=False):
@@ -94,6 +94,7 @@ def main():
         command = commands.add_parser(action)
         for field in fields:
             command.add_argument(field,type=Path if field=='file' else str)
+    commands.choices['register'].add_argument('--admin',action='store_true')
     command = commands.add_parser('invite')
     for field in ('agent','session','origin'):
         command.add_argument(field)
@@ -108,7 +109,7 @@ def main():
     store = load(root)
     if cfg.action == 'register':
         try:
-            register(store,cfg.agent,cfg.session)
+            register(store,cfg.agent,cfg.session,admin=cfg.admin)
         except sqlite3.IntegrityError:
             sys.exit(exists())
     elif cfg.action == 'invite':
