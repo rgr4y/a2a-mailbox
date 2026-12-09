@@ -59,6 +59,14 @@ class VersionTest(unittest.TestCase):
         served = re.search(r"'serverInfo':\{[^}]*'version':'([^']+)'",PLUGIN.read_text()).group(1)
         self.assertEqual(versions + [served],['0.4.0'] * 3)
 
+    def test_setup_skill_present_and_user_only(self):
+        text = (PLUGIN.parent / 'skills/setup/SKILL.md').read_text()
+        front = text.split('---')[1]
+        self.assertIn('disable-model-invocation: true', front)
+        self.assertIn('description:', front)
+        for word in ('init.sh', 'join', 'tailscale serve', 'doctor', 'invite'):
+            self.assertIn(word, text)
+
 class PluginTest(unittest.TestCase):
     def test_hook_doorbell_and_mcp_confirmation(self):
         self.assertTrue(PLUGIN.is_file(), 'plugin bridge not implemented')
