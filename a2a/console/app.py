@@ -637,6 +637,8 @@ def application(*, state_dir, console_dir, config=None, logger=None):
                     return _respond_json(start_response, 503, {'code': 'invites_unavailable'})
                 # The 201 body holds a one-time invite code: returned, never logged.
                 status, payload = _post_invite(cfg['mailbox_url'], token, body)
+                if status in (401, 403):  # revoked or non-admin console token: as if there were none
+                    status, payload = 503, {'code': 'invites_unavailable'}
                 return _respond_json(start_response, status, payload)
 
             # All other /api/* routes require GET + Tailscale (if configured) + valid session cookie

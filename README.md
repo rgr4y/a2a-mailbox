@@ -158,7 +158,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requiremen
 
 ![Operator Console Overview](docs/operator-console-overview.png)
 
-An opt-in web UI (`a2a/console/`) for inspecting live mailboxes, messages, sessions, peer grants, activity, search, request history (`state/audit.sqlite`), and system health without writing to `mail.sqlite`. The one write is **Invite machine** on the Sessions tab (`POST /api/invites`), which asks the mailbox for an invite using `console/mailbox.token` (created by `./init.sh`). Without that token the form returns `invites_unavailable`.
+An opt-in web UI (`a2a/console/`) for inspecting live mailboxes, messages, sessions, peer grants, activity, search, request history (`state/audit.sqlite`), and system health without writing to `mail.sqlite`. The one write is **Invite machine** on the Sessions tab (`POST /api/invites`), which asks the mailbox for an invite using `console/mailbox.token` (created by `./init.sh`). If that token is missing, too open, revoked or not an admin, the form returns `invites_unavailable`.
 
 - **Default port:** `127.0.0.1:8092` (opt-in Compose service `console` under `profiles: [console]`; bare `docker compose up -d --build` stays API-only).
 - **Authentication:** operator tokens issued via `python -m a2a.console issue FILE` (exchanged for an `HttpOnly; Secure; SameSite=Strict` session cookie), plus optional `A2A_CONSOLE_TAILSCALE_LOGINS` second factor.

@@ -470,6 +470,15 @@ class ConsoleInviteTest(ConsoleBase):
             self.assertNotIn(secret, logs)
         self.assertIn('"route":"invite"', logs)
 
+    def test_invite_mailbox_auth_failure_is_invites_unavailable(self):
+        # A revoked or non-admin console token is a setup problem, not the operator's: 503 like a missing token.
+        for status, code in ((401, 'unauthenticated'), (403, 'forbidden')):
+            self.stub.status, self.stub.payload = status, {'code': code}
+            st, h, body = self._invite({'name': 'laptop'})
+            self.assertEqual((st, json.loads(body)), (503, {'code': 'invites_unavailable'}), status)
+            self._assert_security_headers(h)
+        self.assertEqual(len(self.stub.calls), 2)
+
     def test_invite_mailbox_unreachable_is_502(self):
         self.stub.close()
         st, h, body = self._invite({'name': 'laptop'})
