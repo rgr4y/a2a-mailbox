@@ -148,10 +148,11 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None):
                 action = 'enroll'
                 if env.get('QUERY_STRING'):
                     raise invalid('query_not_allowed')
-                args = {'body':json_body(env,'Enroll')}
+                # Kept out of args so no audit field can pick it up.
+                code = json_body(env,'Enroll')['code']
                 with closing(registry.connect(store.path)) as db, db:
                     db.execute('BEGIN IMMEDIATE')
-                    enrolled = identity.redeem_invite(db,args['body']['code'],clock())
+                    enrolled = identity.redeem_invite(db,code,clock())
                 if enrolled is None:
                     raise delivery.missing()
                 target, token = enrolled
