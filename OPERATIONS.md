@@ -81,6 +81,21 @@ Back up `state/mail.sqlite` and `state/cursor.key` to a private target. Stop the
 
 The service prunes inactive temporary mailboxes each minute; the API denies access at the cutoff even before pruning. Sticky mailboxes are not pruned. Run the disposable deployment smoke on the service host with `python3 -m scripts.smoke_https https://mailbox.example.net:8444`. It restarts only the mailbox service, closes its temporary mailbox, and revokes its test credentials. It does not verify the Claude plugin or PR review workflow.
 
+## Flush
+
+A flush wipes `state/mail.sqlite`: every session (admins and the console's own included), credential, grant, invite, mailbox, message and receipt. The schema stays, and so does `state/audit.sqlite`. Back up first (see above) if you might want any of it back.
+
+- Console: Settings, **FLUSH DATABASE**, then type `FLUSH` to confirm. It posts to `POST /api/flush`, which calls the admin-only `POST /v1/admin/flush` with `{"confirm":"FLUSH"}`.
+- Shell: `docker compose exec -T mailbox python -m a2a.ops flush --yes` (prints `flushed sessions=N mailboxes=M messages=K`; without `--yes` it refuses with exit 2).
+
+To recover:
+
+1. On the mailbox host, in the Compose directory, run `./init.sh`. `console/mailbox.token` still exists but its session is gone; init.sh notices (`ops session-exists console` exits 4), drops the stale token, and registers and issues a new one. The console's invite and prune work again. It also prints a new admin invite. `./init.sh --admin-session NAME` does the same if `NAME` no longer exists.
+2. Paste the admin invite's join line into your main Claude session.
+3. Re-invite every other machine (`/a2a-mailbox:invite NAME` or the console's **Invite machine**). Their old tokens no longer authenticate.
+
+The console operator token (`console/operator.token`) is separate from the mailbox database and survives a flush.
+
 ## Operator console (opt-in)
 
 The operator console runs as an opt-in Compose profile (`profiles: [console]`), so bare `docker compose up -d --build` stays API-only. It binds to host loopback `127.0.0.1:8092` and mounts `./state:/state:ro` and `./console:/console:ro`.
