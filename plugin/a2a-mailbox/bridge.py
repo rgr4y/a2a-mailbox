@@ -155,6 +155,8 @@ class Client:
 
 
 def state(session, *, readonly=False, timeout=2):
+    """Open the session's state. The first write records 'since' (local ms) for the doorbell, so a
+    session that binds or joins before any hook still hears replies that follow."""
     path = session.state
     if readonly:
         return sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=0.1)
@@ -164,6 +166,9 @@ def state(session, *, readonly=False, timeout=2):
         CREATE TABLE IF NOT EXISTS pending(batch TEXT PRIMARY KEY, mailbox TEXT NOT NULL,
                                           base TEXT, next TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);''')
+    if db.execute("SELECT 1 FROM meta WHERE key='since'").fetchone() is None:
+        db.execute("INSERT INTO meta VALUES ('since',?) ON CONFLICT DO NOTHING",(str(int(time()*1000)),))
+        db.commit()
     return db
 
 
@@ -252,9 +257,8 @@ def discover(client, session, deadline):
     created once there is something to keep. The server lists a temporary mailbox only to its owner
     and participants, so one listed without the cached identity means the profile was re-joined:
     the cache is dropped and the next hook looks the identity up again. Sticky mailboxes are never
-    bound here. SQLite lock waits stay within the deadline. The first time the identity is known the
-    state also records 'since', the local time in ms, so the doorbell skips history older than this
-    session; a re-join keeps it.
+    bound here. SQLite lock waits stay within the deadline. State written before 'since' existed gets
+    it here (see state()), so the doorbell skips history older than this session; a re-join keeps it.
     """
     wait = lambda: max(0.05,deadline-monotonic())
     known = meta(session)
@@ -419,6 +423,10 @@ def invoke(name, args, agent_session_id=None):
         return confirm(session,box,args['batch'])
     if name == 'join':
         enrolled = enroll_url(args['invite'],session.profile)
+        try:
+            state(session).close()  # this session's start, for the doorbell
+        except (OSError,sqlite3.Error):
+            pass  # enrolled already: never fail the join over local state
         try:
             me = Client(session.profile).call('GET',timeout=5,base='/v1/session')
         except Problem:

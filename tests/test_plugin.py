@@ -617,6 +617,23 @@ class PluginTest(unittest.TestCase):
             self.assertEqual(self.mcp(env,b,'send_to',peer='test',key='r1',text='reply')['message']['sender'],'laptop2')
             self.assertIn('A mailbox message is waiting',self.ring(mine,a))
 
+    def test_hook_rings_after_join_in_session(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            env, b = {**self.enroll_env(root),'A2A_CONFIG_DIR':str(root/'b/config'),'A2A_STATE_DIR':str(root/'b/state')}, str(uuid4())
+            self.assertEqual(self.ring(env,b),'')  # no profile yet: the hook has nothing to do
+            self.assertEqual(self.mcp(env,b,'join',invite=f'{origin}/#{self.invite(root)}')['session'],'joiner')
+            self.tool(root,'send_to',peer='joiner',key='k1',text='hi')  # before b's next prompt
+            self.assertIn('A mailbox message is waiting',self.ring(env,b))
+
+    def test_hook_rings_for_reply_to_first_send_to_under_profile(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            env, b = self.machine(root,'b',origin,self.peer_token(root),profile='work'), str(uuid4())
+            self.mcp(env|{'A2A_PROFILE':'work'},b,'send_to',peer='test',key='k1',text='hi')  # no hook has run yet
+            self.tool(root,'send_to',peer='laptop2',key='r1',text='reply')
+            self.assertIn('A mailbox message is waiting',self.ring(env,b))
+
     def test_hook_pages_past_old_messages(self):
         with mailbox_server() as (root, token, origin, audit), mock.patch.object(registry,'PAGE_SIZE',2):
             write_profile(root / 'config','default',origin,token)
