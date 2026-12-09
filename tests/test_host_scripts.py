@@ -146,6 +146,13 @@ class HostScriptTest(unittest.TestCase):
         self.assertIn('A2A_UID=1234\n', (self.work / '.env').read_text())
         self.assertNotIn('owner of state/', res.stderr)
 
+    def test_init_sanitizes_label_from_user(self):
+        for user, label in (('rob smith/x.y', 'rob-smith-x-y'), ('a' * 200, 'a' * 128)):
+            self.log.write_text('')
+            res = self.run_script('init.sh', 'https://mb.example:8444', env={'USER': user, 'STUB_LABEL': label})
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(any(f'a2a.ops invite --admin {label} master' in c for c in self.calls()), (user, self.calls()))
+
     def test_init_admin_session_promotes_instead_of_inviting(self):
         res = self.run_script('init.sh', '--admin-session', 'laptop', 'https://mb.example:8444')
         self.assertEqual(res.returncode, 0, res.stderr)

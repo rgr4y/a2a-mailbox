@@ -55,7 +55,8 @@ case $origin in
   https://?*) ;;
   *) echo "init.sh: ORIGIN must start with https:// (the bridge rejects http; got: $origin)" >&2; usage ;;
 esac
-label=${USER:-$(id -un)}
+# Agent label for the invite: an ID, so anything else in the user name becomes '-'.
+label=$(printf '%s' "${USER:-$(id -un)}" | tr -c 'A-Za-z0-9_\n-' '-' | cut -c1-128)
 
 say "[1/6] configuring .env (origin $origin)"
 env_set A2A_PUBLIC_ORIGIN "$origin"
