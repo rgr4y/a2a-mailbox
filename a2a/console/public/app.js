@@ -1541,6 +1541,64 @@
     }
   }
 
+  // ---- Flush database (Settings drawer) ---------------------------------------
+  // Typed confirm: the button stays disabled until the operator types FLUSH.
+
+  function openFlush() {
+    $("flush-typed").value = "";
+    $("flush-confirm").disabled = true;
+    $("flush-error").hidden = true;
+    $("flush-ask").hidden = false;
+    $("flush-result").hidden = true;
+    $("flush-dialog").showModal();
+    $("flush-typed").focus();
+  }
+
+  async function submitFlush() {
+    const errEl = $("flush-error");
+    const button = $("flush-confirm");
+    if ($("flush-typed").value !== "FLUSH") {
+      return;
+    }
+    button.disabled = true;
+    errEl.hidden = true;
+    try {
+      const resp = await fetch("/api/flush", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ confirm: "FLUSH" }),
+      });
+      let data = {};
+      try {
+        data = await resp.json();
+      } catch {
+        data = {};
+      }
+      if (resp.status === 401) {
+        $("flush-dialog").close();
+        showLogin();
+        return;
+      }
+      if (!resp.ok) {
+        errEl.textContent = "Flush failed: " + (data.code || "HTTP " + resp.status);
+        errEl.hidden = false;
+        button.disabled = false;
+        return;
+      }
+      $("flush-counts").textContent = "Flushed: " + data.sessions + " sessions, " + data.mailboxes +
+        " mailboxes, " + data.messages + " messages.";
+      $("flush-ask").hidden = true;
+      $("flush-result").hidden = false;
+      $("flush-close").focus();
+      refreshActivePage();
+    } catch {
+      errEl.textContent = "Flush failed: network error";
+      errEl.hidden = false;
+      button.disabled = false;
+    }
+  }
+
   // ---- Wire DOM events & boot -----------------------------------------------
 
   function wireEvents() {
@@ -1630,6 +1688,17 @@
     });
     $("activity-more").addEventListener("click", function () {
       loadActivity(true);
+    });
+    $("open-flush").addEventListener("click", openFlush);
+    $("flush-typed").addEventListener("input", function () {
+      $("flush-confirm").disabled = $("flush-typed").value !== "FLUSH";
+    });
+    $("flush-confirm").addEventListener("click", submitFlush);
+    $("flush-cancel").addEventListener("click", function () {
+      $("flush-dialog").close();
+    });
+    $("flush-close").addEventListener("click", function () {
+      $("flush-dialog").close();
     });
     $("prune-dead").addEventListener("click", function () {
       openPrune({ all: true });

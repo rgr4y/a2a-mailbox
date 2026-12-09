@@ -761,6 +761,23 @@ table.grants td.grant-cell {
   pointer-events: none;
 }
 
+.danger-zone {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--bad);
+}
+
+#flush-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#flush-ask label {
+  color: var(--ink-dim);
+  font-size: var(--fs-sm);
+}
+
 #prune-error {
   margin-bottom: var(--gap);
 }

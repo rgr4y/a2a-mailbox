@@ -505,6 +505,52 @@ class ConsoleBrowserTest(unittest.TestCase):
             browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 
+    def test_flush_requires_typed_confirm(self):
+        self.stub.status, self.stub.payload = 200, {'flushed': True, 'sessions': 3, 'mailboxes': 2, 'messages': 7}
+        page_errors = []
+        with sync_playwright() as p:
+            browser, page = self._browser(p)
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            self._login(page, self.base_url)
+            page.click('#open-settings')
+            page.click('#open-flush')
+            self.assertTrue(page.locator('#flush-dialog').is_visible())
+            text = page.text_content('#flush-dialog')
+            for phrase in ('every session, mailbox and message', 'rejoin', './init.sh', 'audit log is kept'):
+                self.assertIn(phrase, text)
+            # Cancel sends nothing.
+            page.click('#flush-cancel')
+            self.assertFalse(page.locator('#flush-dialog').is_visible())
+            page.click('#open-flush')
+            self.assertTrue(page.locator('#flush-confirm').is_disabled())
+            page.fill('#flush-typed', 'flush')
+            self.assertTrue(page.locator('#flush-confirm').is_disabled())
+            page.fill('#flush-typed', 'FLUSH')
+            self.assertTrue(page.locator('#flush-confirm').is_enabled())
+            self.assertEqual(self.stub.calls, [])
+            page.click('#flush-confirm')
+            page.wait_for_selector('#flush-result:not([hidden])')
+            result = page.text_content('#flush-result')
+            for phrase in ('3 sessions', '2 mailboxes', '7 messages', './init.sh'):
+                self.assertIn(phrase, result)
+            call, = self.stub.calls
+            self.assertEqual((call['path'], call['body']), ('/v1/admin/flush', {'confirm': 'FLUSH'}))
+            # Reopening starts clean.
+            page.click('#flush-close')
+            page.click('#open-flush')
+            self.assertEqual(page.input_value('#flush-typed'), '')
+            self.assertTrue(page.locator('#flush-result').is_hidden())
+            # A failure shows the code.
+            page.click('#flush-cancel')
+            self.stub.status, self.stub.payload = 401, {'code': 'unauthenticated'}
+            page.click('#open-flush')
+            page.fill('#flush-typed', 'FLUSH')
+            page.click('#flush-confirm')
+            page.wait_for_selector('#flush-error:not([hidden])')
+            self.assertIn('admin_unavailable', page.text_content('#flush-error'))
+            browser.close()
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
 
 if __name__ == '__main__':
     unittest.main()

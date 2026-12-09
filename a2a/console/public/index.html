@@ -196,7 +196,33 @@
       <label><input id="set-music" name="music" type="checkbox"> Music</label>
       <button type="button" class="btn" id="close-settings">[ CLOSE ]</button>
     </form>
+    <section class="danger-zone" aria-labelledby="danger-title">
+      <h3 id="danger-title">Danger zone</h3>
+      <button type="button" class="btn btn-danger" id="open-flush">[ FLUSH DATABASE ]</button>
+    </section>
   </aside>
+
+  <dialog id="flush-dialog" aria-labelledby="flush-title">
+    <h2 id="flush-title">Flush database</h2>
+    <div id="flush-ask">
+      <p class="prune-warning">This deletes every session, mailbox and message in the mailbox database, admins and this console's own session included. It cannot be undone.</p>
+      <p>Every machine must rejoin with a new invite. The console's own invite and prune stop working until <code>./init.sh</code> is re-run on the mailbox host. The audit log is kept.</p>
+      <label for="flush-typed">Type FLUSH to confirm</label>
+      <input id="flush-typed" type="text" autocomplete="off" spellcheck="false">
+      <p id="flush-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="flush-cancel">[ CANCEL ]</button>
+        <button type="button" class="btn btn-danger" id="flush-confirm" disabled>[ FLUSH ]</button>
+      </div>
+    </div>
+    <div id="flush-result" hidden>
+      <p id="flush-counts"></p>
+      <p>Every machine must rejoin. Re-run <code>./init.sh</code> on the mailbox host to restore the console's invite and prune and to get a new admin invite. The audit log is kept.</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="flush-close">[ CLOSE ]</button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title">
     <h2 id="shortcuts-title">Keyboard shortcuts</h2>
