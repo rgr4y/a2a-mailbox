@@ -30,7 +30,14 @@ case "$*" in
 esac
 exit 0
 '''
-CURL = '#!/bin/sh\necho "${STUB_HTTP:-401}"\n'
+# Stub curl: the loopback API answers STUB_HTTP, the public origin STUB_ORIGIN_HTTP.
+CURL = '''#!/bin/sh
+echo "$*" >> "$STUB_CURL_LOG"
+case "$*" in
+  *127.0.0.1:8091*) echo "${STUB_HTTP:-401}" ;;
+  *) echo "${STUB_ORIGIN_HTTP:-401}" ;;
+esac
+'''
 
 
 class HostScriptTest(unittest.TestCase):
@@ -51,7 +58,7 @@ class HostScriptTest(unittest.TestCase):
         self.log = self.root / 'calls.log'
         self.env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'STUB_LOG': str(self.log),
                     'STUB_TAKEN': str(self.root / 'taken'), 'STUB_URL': URL,
-                    'USER': 'rob', 'A2A_INIT_WAIT': '2'}
+                    'USER': 'rob', 'A2A_INIT_WAIT': '2', 'STUB_CURL_LOG': str(self.root / 'curl.log')}
         self.env.pop('A2A_PUBLIC_ORIGIN', None)
         self.env['STUB_LABEL'] = 'rob'
 
@@ -145,6 +152,19 @@ class HostScriptTest(unittest.TestCase):
         res = self.run_script('init.sh')  # .env already has them: kept, no notice
         self.assertIn('A2A_UID=1234\n', (self.work / '.env').read_text())
         self.assertNotIn('owner of state/', res.stderr)
+
+    def test_init_warns_when_origin_unreachable(self):
+        res = self.run_script('init.sh', 'https://mb.example:8444')
+        self.assertNotIn('warning', res.stderr)
+        probes = (self.root / 'curl.log').read_text()
+        self.assertIn('-s -m 3', probes)
+        self.assertIn('https://mb.example:8444/v1/session', probes)
+        res = self.run_script('init.sh', env={'STUB_ORIGIN_HTTP': '000'})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn('warning', res.stderr)
+        self.assertIn('https://mb.example:8444', res.stderr)
+        self.assertIn('tailscale serve', res.stderr)
+        self.assertIn('Invite (expires in 60 min', res.stdout)
 
     def test_init_sanitizes_label_from_user(self):
         for user, label in (('rob smith/x.y', 'rob-smith-x-y'), ('a' * 200, 'a' * 128)):

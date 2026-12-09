@@ -92,6 +92,9 @@ until [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8091/v1/
   [ "$i" -le "$wait_s" ] || die "mailbox API on 127.0.0.1:8091 did not answer 401 within ${wait_s}s (docker compose logs mailbox)"
   sleep 1
 done
+# Other machines come in through the public origin: warn, don't fail, if it isn't wired up yet.
+public=$(curl -s -m 3 -o /dev/null -w '%{http_code}' "$origin/v1/session" 2>/dev/null || true)
+[ "$public" = 401 ] || echo "init.sh: warning: $origin/v1/session did not answer 401 (got ${public:-nothing}); other machines can't reach the mailbox until tailscale serve or your proxy forwards $origin to http://127.0.0.1:8091" >&2
 
 say "[4/6] console operator token"
 if [ -f console/operator.token ]; then
