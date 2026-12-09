@@ -377,8 +377,38 @@ def enroll(invite):
     if TOKEN.fullmatch(code) is None or PROFILE.fullmatch(profile) is None:
         raise Problem('invalid_invite')
     path = config_path(profile)
-    if os.path.lexists(path.with_suffix('.token')):
+    token = path.with_suffix('.token')
+    if os.path.lexists(token):
         raise Problem('profile_exists')
+    try:
+        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        fd = os.open(token,os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,0o600)
+    except FileExistsError:
+        raise Problem('profile_exists') from None
+    except OSError:
+        raise Problem('local_error') from None
+    # The claim is ours: any failure before the token is fully written releases it for a retry.
+    done = False
+    try:
+        credential = redeem(url,code)
+        try:
+            temp = path.with_name(path.name+'.tmp')
+            with open(os.open(temp,os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW,0o600),'w',encoding='utf-8') as stream:
+                stream.write(json.dumps({'origin':f'{url.scheme}://{url.netloc}'}))
+            os.replace(temp,path)
+            os.write(fd,credential.encode('ascii'))
+            os.fsync(fd)
+        except OSError:
+            raise Problem('local_error') from None
+        done = True
+    finally:
+        os.close(fd)
+        if not done:
+            token.unlink(missing_ok=True)
+    return {'ok':True,'profile':profile}
+
+
+def redeem(url, code):
     transport = HTTPSConnection if url.scheme == 'https' else HTTPConnection
     try:
         with closing(transport(url.hostname,url.port,timeout=10)) as connection:
@@ -398,15 +428,7 @@ def enroll(invite):
             raise ValueError
     except (OSError,HTTPException,ValueError,KeyError):
         raise Problem('unavailable') from None
-    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-    path.write_text(json.dumps({'origin':f'{url.scheme}://{url.netloc}'}),encoding='utf-8')
-    try:
-        fd = os.open(path.with_suffix('.token'),os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,0o600)
-    except FileExistsError:
-        raise Problem('profile_exists') from None
-    with os.fdopen(fd,'w',encoding='ascii') as stream:
-        stream.write(credential)
-    return {'ok':True,'profile':profile}
+    return credential
 
 
 def main():
@@ -432,7 +454,9 @@ def main():
         except Problem as problem:
             result = {'ok':False,'code':problem.result['code']}
         except OSError:
-            result = {'ok':False,'code':'unavailable'}
+            result = {'ok':False,'code':'local_error'}
+        except ValueError:
+            result = {'ok':False,'code':'invalid_invite'}
         print(json.dumps(result))
         raise SystemExit(0 if result['ok'] else 1)
     else:

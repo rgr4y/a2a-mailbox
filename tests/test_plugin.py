@@ -165,6 +165,31 @@ class PluginTest(unittest.TestCase):
                 self.assertEqual((done.returncode,json.loads(done.stdout)['code']),(1,'invalid_invite'),url)
             self.assertEqual(audit,[])
 
+    def test_enroll_unwritable_config_is_local_error_without_network(self):
+        with mailbox_server() as (root, token, origin, audit):
+            code = self.invite(root)
+            config = root / 'config'
+            config.mkdir()
+            config.chmod(0o500)
+            try:
+                done = self.enroll(root,f'{origin}/#{code}')
+                self.assertEqual((done.returncode,json.loads(done.stdout)['code']),(1,'local_error'))
+                self.assertEqual(audit,[])
+            finally:
+                config.chmod(0o700)
+            with closing(registry.connect(root / 'server.sqlite')) as db, db:
+                self.assertIsNotNone(identity.redeem_invite(db,code,0))
+
+    def test_enroll_burned_code_is_not_found_and_releases_claim(self):
+        with mailbox_server() as (root, token, origin, audit):
+            code = self.invite(root)
+            with closing(registry.connect(root / 'server.sqlite')) as db, db:
+                self.assertIsNotNone(identity.redeem_invite(db,code,0))
+            done = self.enroll(root,f'{origin}/#{code}')
+            self.assertEqual((done.returncode,json.loads(done.stdout)['code']),(1,'not_found'))
+            self.assertFalse((root / 'config' / 'default.token').exists())
+            self.assertFalse((root / 'config' / 'default.json').exists())
+
     def test_codex_profile_keys_state_by_session(self):
         with mailbox_server() as (root, token, origin, audit):
             config = root / 'config'
