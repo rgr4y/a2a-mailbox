@@ -247,13 +247,15 @@ def delete_session(db, session):
 def flush(db):
     """Delete every row of every table in the mail DB, schema kept. The caller holds BEGIN IMMEDIATE.
     Tables come from sqlite_master so future ones are covered. Foreign keys are checked at commit,
-    when every table is empty, so the delete order does not matter. Returns the counts before."""
+    when every table is empty, so the delete order does not matter. Returns the counts before.
+    SQLite's own sqlite_* tables are kept on purpose: sqlite_sequence keeps the AUTOINCREMENT
+    high-water marks, so a seq is never reused under the same cursor key."""
     if not db.in_transaction:
         raise RuntimeError('flush requires a transaction')
     counts = {name: db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
               for name, table in (('sessions', 'logical_sessions'), ('mailboxes', 'mailboxes'), ('messages', 'messages'))}
     db.execute('PRAGMA defer_foreign_keys = ON')
-    tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+    tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")]
     for table in tables:
         db.execute(f'DELETE FROM "{table}"')
     return counts

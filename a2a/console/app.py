@@ -77,6 +77,7 @@ SAFE_FILENAME_RE = re.compile(r'[^A-Za-z0-9._-]+')
 LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 DEFAULT_MAILBOX_URL = 'http://mailbox:8091'
 MAILBOX_TIMEOUT_S = 5
+FLUSH_TIMEOUT_S = 30
 MAX_INVITE_BODY = 4096
 ID_RE = re.compile(r'[A-Za-z0-9_-]{1,128}', re.ASCII)
 TOKEN_RE = re.compile(r'[A-Za-z0-9_-]+', re.ASCII)
@@ -685,7 +686,9 @@ def application(*, state_dir, console_dir, config=None, logger=None):
                 route_name = 'flush'
                 status, op_label, resp = _admin_write(
                     env, start_response, _read_flush_body,
-                    lambda token, body: _call_mailbox(cfg['mailbox_url'], token, 'POST', '/v1/admin/flush', body),
+                    # A big database can take longer than the usual 5 s to delete and commit.
+                    lambda token, body: _call_mailbox(cfg['mailbox_url'], token, 'POST', '/v1/admin/flush', body,
+                                                      timeout=FLUSH_TIMEOUT_S),
                     'admin_unavailable')
                 return resp
 

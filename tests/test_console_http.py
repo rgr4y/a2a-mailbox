@@ -663,6 +663,9 @@ class ConsoleFlushTest(AdminWriteBase):
         self._assert_security_headers(h)
         call, = self.stub.calls
         self.assertEqual((call['method'], call['path'], call['body']), ('POST', '/v1/admin/flush', {'confirm': 'FLUSH'}))
+        with mock.patch.object(console_app, '_call_mailbox', return_value=(200, counts)) as proxied:
+            self._post('/api/flush', b'{"confirm":"FLUSH"}')
+        self.assertEqual(proxied.call_args.kwargs['timeout'], 30)  # flush only; others keep the 5 s default
         self.assertEqual(call['authorization'], 'Bearer ' + self.mailbox_token)
         self.assertEqual(call['content_type'], 'application/json')
         logs = self.log_buf.getvalue()

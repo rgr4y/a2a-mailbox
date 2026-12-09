@@ -119,7 +119,7 @@ docker compose --profile console run --rm -v ./console:/console:rw console \
 
 Remove the revoked token file afterward. Active cookies for that operator are rejected on the next request.
 
-`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the Invite machine form and the prune buttons. The console ignores it unless it is a regular file with mode `0600` or tighter; invites then return `invites_unavailable` and prunes `admin_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`.
+`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the Invite machine form, the prune buttons and the flush. The console ignores it unless it is a regular file with mode `0600` or tighter; invites then return `invites_unavailable`, and prunes and flush `admin_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`.
 
 ### Start and stop
 

@@ -362,14 +362,28 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.raw('POST','/admin/flush')[0],400)
         self.assertEqual(self.raw('POST','/admin/flush?x=1',body={'confirm':'FLUSH'})[0],400)
         with closing(registry.connect(self.store.path)) as db:
-            tables = sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
+            before_box_seq, = db.execute('SELECT MAX(seq) FROM mailboxes').fetchone()
+            before_msg_seq, = db.execute('SELECT MAX(seq) FROM messages').fetchone()
+            tables = sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'"))
         self.assertEqual(self.request('POST','/admin/flush',body={'confirm':'FLUSH'}),
                          (200,{'flushed':True,'sessions':4,'mailboxes':1,'messages':1}))
         with closing(registry.connect(self.store.path)) as db:
-            self.assertEqual(sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")),tables)
+            self.assertEqual(sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")),tables)
             self.assertEqual({t: db.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t in tables},{t: 0 for t in tables})
         # The caller's own credential went with everything else.
         self.assertEqual(self.request('GET','/session'),(401,{'code':'unauthenticated'}))
+        # sqlite_sequence survives, so seqs (and the cursors built on them) are never reused.
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.register(db,identity.Identity('z','z'))
+        with closing(registry.connect(self.store.path)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            fresh = self.store.run(db,'z','open',2000,key='s',body={'type':'sticky'})[1]
+            new_box = self.store.run(db,'z','open',2000,key='t',body={'type':'temporary','participants':[]})[1]
+            self.store.run(db,'z','send',2000,mailbox=new_box['id'],key='m',body={'text':'after'})
+            box_seq, = db.execute('SELECT seq FROM mailboxes WHERE id=?',(fresh['id'],)).fetchone()
+            msg_seq, = db.execute('SELECT MAX(seq) FROM messages').fetchone()
+        self.assertGreater(box_seq,before_box_seq)
+        self.assertGreater(msg_seq,before_msg_seq)
         self.assertEqual(self.audit[-2],{'actor':'a','action':'flush','target':None,'outcome':'200'})
         with closing(sqlite3.connect(store.path)) as db:
             actions = [r[0] for r in db.execute('SELECT action FROM requests ORDER BY seq')]

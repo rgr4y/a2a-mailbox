@@ -1580,6 +1580,14 @@
         showLogin();
         return;
       }
+      if (resp.status === 502) {
+        // The console lost the mailbox mid-call: the flush may or may not have committed.
+        errEl.textContent = "Flush outcome not confirmed (" + (data.code || "HTTP 502") +
+          ") \u2014 reload Sessions to check";
+        errEl.hidden = false;
+        button.disabled = false;
+        return;
+      }
       if (!resp.ok) {
         errEl.textContent = "Flush failed: " + (data.code || "HTTP " + resp.status);
         errEl.hidden = false;

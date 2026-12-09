@@ -540,7 +540,7 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.click('#open-flush')
             self.assertEqual(page.input_value('#flush-typed'), '')
             self.assertTrue(page.locator('#flush-result').is_hidden())
-            # A failure shows the code.
+            # The mailbox's 401 reaches the browser as the console's 503 admin_unavailable, shown as the code.
             page.click('#flush-cancel')
             self.stub.status, self.stub.payload = 401, {'code': 'unauthenticated'}
             page.click('#open-flush')
@@ -548,6 +548,13 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.click('#flush-confirm')
             page.wait_for_selector('#flush-error:not([hidden])')
             self.assertIn('admin_unavailable', page.text_content('#flush-error'))
+            # A 502 (mailbox unreachable, e.g. timed out mid-commit) is not called a failure.
+            self.stub.status, self.stub.payload = 200, 'not-an-object'
+            page.fill('#flush-typed', 'FLUSH')
+            page.click('#flush-confirm')
+            page.wait_for_selector('#flush-error:has-text("not confirmed")')
+            self.assertIn('reload Sessions to check', page.text_content('#flush-error'))
+            self.assertNotIn('failed', page.text_content('#flush-error').lower())
             browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 
