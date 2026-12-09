@@ -633,16 +633,16 @@ table.data tbody tr {
   transition: background var(--t), box-shadow var(--t);
 }
 
-table.data tbody tr:has(a) {
+table.data tbody tr.mailbox-row {
   cursor: pointer;
 }
 
-table.data tbody tr:has(a):hover {
+table.data tbody tr.mailbox-row:hover {
   background: var(--bg-hover);
   box-shadow: inset 2px 0 0 var(--link);
 }
 
-table.data tbody tr:has(a):hover a {
+table.data tbody tr.mailbox-row:hover a {
   color: var(--link-hover);
   text-decoration-color: currentColor;
 }

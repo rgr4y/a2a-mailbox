@@ -249,10 +249,19 @@
 
 <!-- ===== Templates ===== -->
 
+<template id="tpl-session-link">
+  <a class="session-link" href="#"></a>
+</template>
+
+<template id="tpl-mailbox-id-link">
+  <a class="mailbox-id-link" href="#"></a>
+</template>
+
 <template id="tpl-alert-row">
   <div class="alert-row" role="alert">
     <span class="alert-level"></span>
     <span class="alert-text"></span>
+    <span class="alert-session"></span>
     <a class="alert-link" href="#"></a>
   </div>
 </template>
@@ -338,7 +347,7 @@
 
 <template id="tpl-search-hit">
   <article class="search-hit">
-    <header><a class="hit-mailbox" href="#"></a> <time class="hit-time"></time></header>
+    <header><a class="hit-mailbox" href="#"></a> <span class="hit-sender"></span> <time class="hit-time"></time></header>
     <pre class="hit-snippet"></pre>
   </article>
 </template>

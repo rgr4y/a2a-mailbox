@@ -402,6 +402,70 @@ class ConsoleBrowserTest(unittest.TestCase):
             browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 
+    def test_session_and_mailbox_ids_are_links(self):
+        store = delivery.Store(self.state_dir / 'mail.sqlite', b'k' * 32)
+        with self._db() as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            sticky = store.run(db, 'bob', 'open', 1_800_000_000_000, key='s1', body={'type': 'sticky'})[1]['id']
+        box = self.box['id']
+        alice, bob = '#/activity?session=alice', '#/activity?session=bob'
+        page_errors = []
+
+        def hrefs(selector):
+            return page.eval_on_selector_all(selector, 'els => els.map(e => e.getAttribute("href"))')
+
+        with sync_playwright() as p:
+            browser, page = self._browser(p)
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            self._login(page, self.base_url)
+
+            page.goto(f'{self.base_url}/#/sessions', wait_until='domcontentloaded')
+            page.wait_for_selector('#grants-list a')
+            self.assertEqual(hrefs('#sessions-list .session-name a'), [alice, bob])
+            self.assertEqual(hrefs('#sessions-list .session-created a'), ['#/mailbox/' + sticky])
+            self.assertEqual(hrefs('#grants-head a'), [alice, bob])
+            self.assertEqual(hrefs('#grants-list a'), [alice, bob])
+
+            page.goto(f'{self.base_url}/#/mailbox', wait_until='domcontentloaded')
+            page.wait_for_selector('#mailbox-list .mailbox-participants a')
+            self.assertIn(alice, hrefs('#mailbox-list .mailbox-participants a'))
+            self.assertIn(bob, hrefs('#mailbox-list .mailbox-participants a'))
+
+            page.goto(f'{self.base_url}/#/mailbox/{box}', wait_until='domcontentloaded')
+            page.wait_for_selector('.message-card')
+            self.assertEqual(hrefs('#mailbox-header a'), [alice])
+            self.assertEqual(sorted(hrefs('#mailbox-participants a')), [alice, bob])
+            self.assertEqual(hrefs('.message-sender a'), [alice])
+
+            # A session link opens Activity filtered to that session.
+            page.goto(f'{self.base_url}/#/sessions', wait_until='domcontentloaded')
+            page.click('#sessions-list .session-name a[href="#/activity?session=bob"]')
+            page.wait_for_url('**/#/activity?session=bob')
+            page.wait_for_selector('#activity-list tr')
+            self.assertEqual(page.input_value('#activity-session'), 'bob')
+            sessions = page.eval_on_selector_all('#activity-list .activity-session', 'els => els.map(e => e.textContent)')
+            self.assertTrue(sessions and set(sessions) == {'bob'}, sessions)
+            self.assertEqual(set(hrefs('#activity-list .activity-session a')), {bob})
+            # ...and its box= detail opens the mailbox.
+            self.assertEqual(set(hrefs('#activity-list .activity-detail a')), {'#/mailbox/' + sticky})
+            page.click('#activity-list .activity-detail a >> nth=0')
+            page.wait_for_url(f'**/#/mailbox/{sticky}')
+            page.wait_for_function('id => document.getElementById("mailbox-title").title === id', arg=sticky)
+
+            page.goto(f'{self.base_url}/#/requests', wait_until='domcontentloaded')
+            page.wait_for_selector('#requests-list a')
+            self.assertEqual(sorted(set(hrefs('#requests-list .request-session a'))), [alice, bob])
+            self.assertEqual(set(hrefs('#requests-list .request-route a')), {'#/mailbox/' + box})
+
+            page.goto(f'{self.base_url}/#/search', wait_until='domcontentloaded')
+            page.fill('#search-q', 'javascript:alert')
+            page.click('#search-form button[type="submit"]')
+            page.wait_for_selector('.search-hit')
+            self.assertEqual(hrefs('.search-hit a.hit-mailbox'), ['#/mailbox/' + box])
+            self.assertEqual(hrefs('.search-hit a.session-link'), [alice])
+            browser.close()
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
 
 if __name__ == '__main__':
     unittest.main()
