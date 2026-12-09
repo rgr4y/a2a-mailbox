@@ -634,6 +634,32 @@ class PluginTest(unittest.TestCase):
             self.tool(root,'send_to',peer='laptop2',key='r1',text='reply')
             self.assertIn('A mailbox message is waiting',self.ring(env,b))
 
+    def test_hook_skips_own_sends_once_so_later_mailboxes_ring(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            a, env = str(uuid4()), self.enroll_env(root)
+            self.assertEqual(self.ring(env,a),'')
+            boxes = []
+            for n in range(8):
+                self.add_peer(root,f'p{n}')
+                boxes.append(self.tool(root,'send_to',a,peer=f'p{n}',key=f'k{n}',text='mine')[0]['mailbox'])
+            self.assertEqual(self.ring(env,a),'')  # own sends: looked at once, then skipped
+            deliver(root / 'server.sqlite',boxes[-1],sender='p7')
+            before = len(audit)
+            self.assertIn('A mailbox message is waiting',self.ring(env,a))
+            self.assertLessEqual([e['action'] for e in audit[before:]].count('read'),8)  # one page per mailbox
+            self.assertEqual([m['text'] for m in self.tool(root,'read',a,mailbox=boxes[0])[0]['items']],['mine'])
+            batch, _ = self.tool(root,'read',a,mailbox=boxes[-1])
+            self.assertEqual([m['text'] for m in batch['items']],['mine','from peer'])
+            self.assertTrue(self.tool(root,'confirm_read',a,mailbox=boxes[-1],batch=batch['batch'])[0]['confirmed'])
+            self.assertEqual(self.ring(env,a),'')
+            deliver(root / 'server.sqlite',boxes[-1],sender='p7',text='again')
+            self.assertIn('A mailbox message is waiting',self.ring(env,a))
+            with closing(sqlite3.connect(root / 'state/profiles/default' / f'{a}.sqlite')) as db, db:
+                db.execute("UPDATE bindings SET seen='bogus' WHERE mailbox=?",(boxes[-1],))
+            self.assertEqual(self.ring(env,a),'')  # a stale position is dropped...
+            self.assertIn('A mailbox message is waiting',self.ring(env,a))  # ...and the read cursor used again
+
     def test_hook_pages_past_old_messages(self):
         with mailbox_server() as (root, token, origin, audit), mock.patch.object(registry,'PAGE_SIZE',2):
             write_profile(root / 'config','default',origin,token)

@@ -18,6 +18,7 @@ from uuid import UUID
 ID = re.compile(r'[A-Za-z0-9_-]{1,128}')
 SEND_KEY = re.compile(r'[A-Za-z0-9_-]{1,120}')  # leaves room for the '-open' suffix
 PROFILE = re.compile(r'[A-Za-z0-9_-]{1,64}')
+PAGE_SIZE = 50  # the server's page size: a shorter page is the last one
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 MAX_RESPONSE = 12 * 1024 * 1024
 STATUS_CODES = {400:'invalid_request',401:'unauthenticated',403:'forbidden',404:'not_found',409:'conflict',413:'payload_too_large'}
@@ -166,6 +167,9 @@ def state(session, *, readonly=False, timeout=2):
         CREATE TABLE IF NOT EXISTS pending(batch TEXT PRIMARY KEY, mailbox TEXT NOT NULL,
                                           base TEXT, next TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);''')
+    if 'seen' not in {row[1] for row in db.execute('PRAGMA table_info(bindings)')}:
+        db.execute('ALTER TABLE bindings ADD COLUMN seen TEXT')  # the doorbell's own position
+        db.commit()
     if db.execute("SELECT 1 FROM meta WHERE key='since'").fetchone() is None:
         db.execute("INSERT INTO meta VALUES ('since',?) ON CONFLICT DO NOTHING",(str(int(time()*1000)),))
         db.commit()
@@ -212,7 +216,7 @@ def confirm(session, mailbox, batch):
         if entry is None:
             raise Problem('read_again')
         base, next_cursor = entry
-        if not db.execute('UPDATE bindings SET cursor=? WHERE mailbox=? AND cursor IS ?',
+        if not db.execute('UPDATE bindings SET cursor=?, seen=NULL WHERE mailbox=? AND cursor IS ?',
                           (next_cursor,mailbox,base)).rowcount:
             raise Problem('read_again')
         db.execute('DELETE FROM pending WHERE mailbox=?',(mailbox,))
@@ -311,16 +315,18 @@ def hook(event):
             discover(client,session,min(deadline,start+1))  # leaves the doorbell about 1 s
         except (Problem,sqlite3.Error,ValueError,TypeError,AttributeError,KeyError,OSError):
             pass  # discovery is best effort; the doorbell below still runs
-        bound = bindings(session)
+        bound = doorbell_positions(session)
         if not bound:
             continue
         known = meta(session)
-        for box, cursor in bound:
-            after = cursor
+        for box, cursor, seen in bound:
+            after, late = (seen if seen is not None else cursor), False
             while (remaining := deadline-monotonic()) > 0:
                 try:
                     page = client.call('GET',f'/{box}/messages',after=after,timeout=min(0.65,remaining))
                 except Problem:
+                    if after is not None and after == seen:
+                        after = None  # e.g. a stale position: next time start again from the read cursor
                     break
                 items = page.get('items') or []
                 if any(news(item,known.get('session'),known.get('since')) for item in items):
@@ -328,10 +334,34 @@ def hook(event):
                             'A mailbox message is waiting. Use the mailbox MCP bound and read tools to fetch it.'}}
                 if not items or not page.get('next_cursor') or page['next_cursor'] == after:
                     break
-                after = page['next_cursor']  # older or own messages may fill a page: look further
+                after = page['next_cursor']  # only own or older messages so far: never look at them again
+                if len(items) < PAGE_SIZE:
+                    break
             else:
+                late = True
+            if after != (seen if seen is not None else cursor):
+                try:
+                    with closing(state(session,timeout=max(0.05,deadline-monotonic()))) as db, db:
+                        db.execute('UPDATE bindings SET seen=? WHERE mailbox=? AND cursor IS ? AND seen IS ?',
+                                   (after,box,cursor,seen))  # unless read or confirm_read moved meanwhile
+                except sqlite3.Error:
+                    pass
+            if late:
                 return None
     return None
+
+
+def doorbell_positions(session):
+    """(mailbox, read cursor, doorbell position) per binding. The doorbell position skips messages
+    that never ring (own, or older than the session) without moving the cursor read uses; confirm_read
+    clears it, since the read cursor may then be ahead of it."""
+    if not session.state.is_file():
+        return []
+    try:
+        with closing(state(session,readonly=True)) as db:
+            return db.execute('SELECT mailbox,cursor,seen FROM bindings ORDER BY rowid').fetchall()
+    except sqlite3.OperationalError:
+        return [(box,cursor,None) for box,cursor in bindings(session)]  # state from before 'seen'
 
 
 def meta(session):
