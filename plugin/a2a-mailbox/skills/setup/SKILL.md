@@ -5,7 +5,12 @@ disable-model-invocation: true
 Wizard. Detect first, ask only what is still undecided, act, finish. Never print or read tokens or credential files, and never `cat` token files.
 
 ## 1. Detect (read-only, before any question)
-- Call the mailbox MCP `doctor`. If `authenticated` is true, say `Already joined as <session>`; if this session is an admin, offer `/a2a-mailbox:invite <name>`, then stop. Any doctor error means not joined: continue.
+- Call the mailbox MCP `doctor`. If `authenticated` is true, say `Already joined as <session>`, then:
+  - `admin: true`: offer `/a2a-mailbox:invite <name>`.
+  - Otherwise, if the mailbox is hosted on this machine (a stack `.env` with `A2A_PUBLIC_ORIGIN`, see below): offer `cd <stack dir> && ./init.sh --admin-session <session>` (it restarts the stack), then `/a2a-mailbox:invite <name>`.
+  - Otherwise: say only an admin session can invite, so ask the server operator.
+
+  Then stop. Any doctor error means not joined: continue.
 - Run `command -v docker` and `command -v tailscale`. With tailscale, `tailscale status --json` gives the tailnet DNS name (`Self.DNSName`, trailing dot stripped). These apply to "this machine" only.
 - Look for `A2A_PUBLIC_ORIGIN` in `~/stacks/a2a-mailbox/.env` or the current repo's `.env` (`grep '^A2A_PUBLIC_ORIGIN='`; read no other lines).
 - List SSH hosts: `grep -i '^host ' ~/.ssh/config` (names only, skip wildcards). Read nothing else from that file.
@@ -27,10 +32,10 @@ Host:
 - If the stack's `.env` already has an origin, reuse it and tell the user init.sh will restart the stack.
 - Run `cd ~/stacks/a2a-mailbox && ./init.sh <origin>` (remote: `ssh <host> 'cd ~/stacks/a2a-mailbox && ./init.sh <origin>'`). Progress is on stderr. stdout holds the invite URL, the `/a2a-mailbox:join <url>` line, a curl line (ignore it), the console URL and the token path (never open the token).
 - If the origin ends in `:8444` and the user agrees (say that `tailscale serve` changes system config, get a yes), run `tailscale serve --bg --https=8444 http://127.0.0.1:8091` and, if the console runs, `tailscale serve --bg --https=8445 http://127.0.0.1:8092` (on the remote host for SSH).
-- Join this session with the printed invite URL via `join`, so the master session is usable now. On `profile_exists`: say this machine already has a profile, suggest `/a2a-mailbox:doctor`, skip joining, go to Finish.
+- Join this session with the printed invite URL via `join`, so the master session is usable now. On `profile_exists`: say this machine already has a profile and init.sh's invite went unused (it expires in 60 minutes). Call `doctor`: with `admin: true` go to Finish; otherwise offer `./init.sh --admin-session <session>` and stop.
 
 ## 4. Finish
-The init.sh invite is consumed by this session's join, so call the `invite` tool for a fresh one (ask for the next machine's name, default `laptop-2`; fresh idempotency `key`). If `invite` fails, show init.sh's own invite line instead. Print exactly:
+The init.sh invite is an admin invite for this session and is consumed by its join: never show it as the next machine's invite. Call the `invite` tool for a fresh one (ask for the next machine's name, default `laptop-2`; fresh idempotency `key`). If `invite` fails, say so with its `code` and stop. Print exactly:
 - the invite `url`
 - the `/a2a-mailbox:join <url>` line
 - the console URL
