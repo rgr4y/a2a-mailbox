@@ -252,17 +252,13 @@ def discover(client, session, deadline):
     created once there is something to keep. The server lists a temporary mailbox only to its owner
     and participants, so one listed without the cached identity means the profile was re-joined:
     the cache is dropped and the next hook looks the identity up again. Sticky mailboxes are never
-    bound here. SQLite lock waits stay within the deadline.
+    bound here. SQLite lock waits stay within the deadline. The first time the identity is known the
+    state also records 'since', the local time in ms, so the doorbell skips history older than this
+    session; a re-join keeps it.
     """
     wait = lambda: max(0.05,deadline-monotonic())
-    me = None
-    if session.state.is_file():
-        try:
-            with closing(state(session,readonly=True)) as db:
-                row = db.execute("SELECT value FROM meta WHERE key='session'").fetchone()
-                me = row[0] if row else None
-        except sqlite3.OperationalError:
-            pass  # state from before the meta table: look the identity up again
+    known = meta(session)
+    me, writes = known.get('session'), []
     if me is None:
         remaining = deadline-monotonic()
         if remaining <= 0:
@@ -270,8 +266,13 @@ def discover(client, session, deadline):
         me = client.call('GET',timeout=min(0.65,remaining),base='/v1/session').get('session')
         if not isinstance(me,str) or ID.fullmatch(me) is None:
             return
+        writes.append("INSERT INTO meta VALUES ('session',:me) ON CONFLICT DO UPDATE SET value=excluded.value")
+    if 'since' not in known:
+        writes.append("INSERT INTO meta VALUES ('since',:now) ON CONFLICT DO NOTHING")
+    if writes:
         with closing(state(session,timeout=wait())) as db, db:
-            db.execute("INSERT INTO meta VALUES ('session',?) ON CONFLICT DO UPDATE SET value=excluded.value",(me,))
+            for sql in writes:
+                db.execute(sql,{'me':me,'now':str(int(time()*1000))})
     after, known = None, {box for box,_ in bindings(session)}
     while (remaining := deadline-monotonic()) > 0:
         page = client.call('GET',after=after,timeout=min(0.65,remaining))
@@ -309,18 +310,51 @@ def hook(event):
         bound = bindings(session)
         if not bound:
             continue
+        known = meta(session)
         for box, cursor in bound:
-            remaining = deadline-monotonic()
-            if remaining <= 0:
+            after = cursor
+            while (remaining := deadline-monotonic()) > 0:
+                try:
+                    page = client.call('GET',f'/{box}/messages',after=after,timeout=min(0.65,remaining))
+                except Problem:
+                    break
+                items = page.get('items') or []
+                if any(news(item,known.get('session'),known.get('since')) for item in items):
+                    return {'hookSpecificOutput':{'hookEventName':name,'additionalContext':
+                            'A mailbox message is waiting. Use the mailbox MCP bound and read tools to fetch it.'}}
+                if not items or not page.get('next_cursor') or page['next_cursor'] == after:
+                    break
+                after = page['next_cursor']  # older or own messages may fill a page: look further
+            else:
                 return None
-            try:
-                page = client.call('GET',f'/{box}/messages',after=cursor,timeout=min(0.65,remaining))
-            except Problem:
-                continue
-            if page.get('items'):
-                return {'hookSpecificOutput':{'hookEventName':name,'additionalContext':
-                        'A mailbox message is waiting. Use the mailbox MCP bound and read tools to fetch it.'}}
     return None
+
+
+def meta(session):
+    """The state's cached identity ('session') and start time ('since'), or {} before there is any."""
+    if not session.state.is_file():
+        return {}
+    try:
+        with closing(state(session,readonly=True)) as db:
+            return dict(db.execute("SELECT key,value FROM meta WHERE key IN ('session','since')"))
+    except sqlite3.OperationalError:
+        return {}  # state from before the meta table: look the identity up again
+
+
+def news(item, me, since):
+    """Whether an unread item rings the doorbell: from someone else, and no older than this session.
+
+    With no known identity every item rings, as before. An item whose sender or time can't be read
+    rings too: a spare doorbell is cheaper than a missed message.
+    """
+    if me is None or not isinstance(item,dict):
+        return True
+    if item.get('sender') == me:
+        return False
+    try:
+        return millis(item['created_at']) >= int(since)
+    except (KeyError,TypeError,ValueError,AttributeError):
+        return True
 
 
 TEXT = {'type':'string'}

@@ -6,9 +6,11 @@ import os
 import re
 import sqlite3
 import subprocess
+from secrets import token_urlsafe
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
+from time import time
 import unittest
 from unittest import mock
 from uuid import uuid4
@@ -42,6 +44,15 @@ def mailbox_server(admin=False, wrap=None):
             finally:
                 server.shutdown()
                 thread.join()
+
+
+def deliver(db_path, box, sender='peer', text='from peer'):
+    """Store a message from another session directly: only the owner may post to a sticky mailbox."""
+    with closing(registry.connect(db_path)) as db, db:
+        if not db.execute('SELECT 1 FROM logical_sessions WHERE id=?',(sender,)).fetchone():
+            identity.register(db,identity.Identity('tester',sender))
+        db.execute('INSERT INTO messages (id,mailbox,sender,created_at,body) VALUES (?,?,?,?,?)',
+                   (token_urlsafe(24),box,sender,int(time()*1000),json.dumps({'text':text})))
 
 
 def write_profile(config, profile, origin, token):
@@ -120,6 +131,8 @@ class PluginTest(unittest.TestCase):
                     env['A2A_CLAUDE_SESSION'] = str(uuid4())
                     self.assertEqual(run('hook',hook),'')
                     env['A2A_CLAUDE_SESSION'] = session
+                    self.assertEqual(run('hook',hook),'')  # its own message is not news
+                    deliver(store.path,box,text='PRIVATE BODY')
                     bell = run('hook',hook)
                     self.assertIn('MCP',bell)
                     self.assertNotIn('PRIVATE BODY',bell)
@@ -397,7 +410,9 @@ class PluginTest(unittest.TestCase):
             self.assertEqual(call('bound',session=first)['mailboxes'],[box])
             self.assertEqual(call('bound',session=second)['mailboxes'],[])
             self.assertEqual(call('read',session=second,mailbox=box)['code'],'mailbox_not_bound')
-            sent = call('send',session=first,mailbox=box,key='send',text='PRIVATE BODY')
+            sent = call('send',session=first,mailbox=box,key='send',text='hello')
+            self.assertEqual(hook(first),'')  # its own message is not news
+            deliver(root / 'server.sqlite',box,text='PRIVATE BODY')
 
             bell = hook(first)
             self.assertIn('MCP',bell)
@@ -448,7 +463,9 @@ class PluginTest(unittest.TestCase):
             box = call(first,'open_sticky',key='open')['id']
             self.assertEqual(call(first,'bound')['mailboxes'],[box])
             self.assertEqual(call(second,'bound')['mailboxes'],[])
-            call(first,'send',mailbox=box,key='send',text='PRIVATE BODY')
+            call(first,'send',mailbox=box,key='send',text='hello')
+            self.assertEqual(hook(first),'')  # its own message is not news
+            deliver(root / 'server.sqlite',box)
             self.assertIn('MCP',hook(first))
             self.assertEqual(hook(second),'')
 
@@ -512,7 +529,8 @@ class PluginTest(unittest.TestCase):
             write_profile(root / 'config','default',origin,token)
             first, second = str(uuid4()), str(uuid4())
             box, _ = self.tool(root,'open_sticky',first,key='open')
-            self.tool(root,'send',first,mailbox=box['id'],key='s',text='hello')
+            self.assertEqual(self.ring(self.enroll_env(root),first),'')
+            deliver(root / 'server.sqlite',box['id'])
             self.assertIn('MCP',self.ring(self.enroll_env(root),first))
             self.assertEqual(self.ring(self.enroll_env(root),second),'')
             self.assertEqual(self.tool(root,'bound',first)[0]['mailboxes'],[box['id']])
@@ -549,9 +567,10 @@ class PluginTest(unittest.TestCase):
             write_profile(root / 'config','default',origin,token)
             me = str(uuid4())
             box, _ = self.tool(root,'open_sticky',me,key='open')
-            self.tool(root,'send',me,mailbox=box['id'],key='s',text='hello')
+            self.assertEqual(self.ring(self.enroll_env(root),me),'')  # identity and start time recorded
+            deliver(root / 'server.sqlite',box['id'])
             self.assertIn('A mailbox message is waiting',self.ring(self.enroll_env(root),me))
-            self.assertEqual((len(refused),[a['action'] for a in audit][-2:]),(1,['session','read']))
+            self.assertEqual((len(refused),[a['action'] for a in audit][-3:]),(2,['session','read','read']))
 
     def test_hook_default_fallback_only_without_other_state(self):
         with mailbox_server() as (root, token, origin, audit):
@@ -571,18 +590,41 @@ class PluginTest(unittest.TestCase):
             self.ring(env|{'A2A_CLAUDE_SESSION':claude},claude)
             self.assertFalse((root / 'state/profiles/default' / f'{claude}.sqlite').exists())
 
-    def test_hook_rings_for_fresh_session_on_joined_machine(self):
+    def test_hook_skips_history_before_fresh_session(self):
         with mailbox_server() as (root, token, origin, audit):
             write_profile(root / 'config','default',origin,token)
             env, b = self.machine(root,'b',origin,self.peer_token(root)), str(uuid4())
             self.assertFalse((root / 'b/state').exists())
-            sent, _ = self.tool(root,'send_to',peer='laptop2',key='k1',text='PRIVATE BODY')
-            bell = self.ring(env,b,'SessionStart')
+            sent, _ = self.tool(root,'send_to',peer='laptop2',key='k1',text='old news')
+            self.assertEqual(self.ring(env,b,'SessionStart'),'')  # history from before this session started
+            self.assertEqual(self.mcp(env,b,'bound')['mailboxes'],[sent['mailbox']])
+            self.tool(root,'send_to',peer='laptop2',key='k2',text='PRIVATE BODY')
+            bell = self.ring(env,b)
             self.assertIn('A mailbox message is waiting',bell)
             self.assertNotIn('PRIVATE BODY',bell)
             self.assertNotIn(sent['mailbox'],bell)
-            self.assertEqual(self.mcp(env,b,'bound')['mailboxes'],[sent['mailbox']])
             self.assertEqual(self.ring(env,str(uuid4()).upper()),'')
+
+    def test_hook_ignores_own_send_to(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            env, b = self.machine(root,'b',origin,self.peer_token(root)), str(uuid4())
+            a, mine = str(uuid4()), self.enroll_env(root)
+            self.assertEqual(self.ring(mine,a),'')  # session start: records when this session began
+            self.tool(root,'send_to',a,peer='laptop2',key='k1',text='hi')
+            self.assertEqual(self.ring(mine,a),'')  # its own message is not news
+            self.assertEqual(self.mcp(env,b,'send_to',peer='test',key='r1',text='reply')['message']['sender'],'laptop2')
+            self.assertIn('A mailbox message is waiting',self.ring(mine,a))
+
+    def test_hook_pages_past_old_messages(self):
+        with mailbox_server() as (root, token, origin, audit), mock.patch.object(registry,'PAGE_SIZE',2):
+            write_profile(root / 'config','default',origin,token)
+            env, b = self.machine(root,'b',origin,self.peer_token(root)), str(uuid4())
+            for n in range(3):
+                self.tool(root,'send_to',peer='laptop2',key=f'k{n}',text='old')
+            self.assertEqual(self.ring(env,b,'SessionStart'),'')
+            self.tool(root,'send_to',peer='laptop2',key='k3',text='new')
+            self.assertIn('A mailbox message is waiting',self.ring(env,b))
 
     def test_hook_no_default_fallback_when_other_profile_configured(self):
         with mailbox_server() as (root, token, origin, audit):
@@ -626,8 +668,9 @@ class PluginTest(unittest.TestCase):
         with mailbox_server() as (root, token, origin, audit):
             write_profile(root / 'config','default',origin,token)
             env, b = self.machine(root,'b',origin,self.peer_token(root)), str(uuid4())
+            self.assertEqual(self.ring(env,b),'')  # caches identity laptop2, nothing bound yet
             self.tool(root,'send_to',peer='laptop2',key='k1',text='hi')
-            self.assertIn('waiting',self.ring(env,b))  # caches identity laptop2
+            self.assertIn('waiting',self.ring(env,b))
             (root / 'b/config/default.token').write_text(self.peer_token(root,'laptop3'))  # re-joined as laptop3
             sent, _ = self.tool(root,'send_to',peer='laptop3',key='k2',text='hi again')
             bells = [self.ring(env,b) for _ in range(2)]  # one extra hook to notice the stale cache is fine
