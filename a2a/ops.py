@@ -49,6 +49,12 @@ def invite(store, agent, session, origin, ttl_minutes=identity.INVITE_TTL_MINUTE
     return f"{origin.rstrip('/')}/#{code}"
 
 
+def promote(store, session):
+    """Make an existing session an admin; False if there is no such session."""
+    with closing(registry.connect(store.path)) as db, db:
+        return db.execute('UPDATE logical_sessions SET admin=1 WHERE id=?', (session,)).rowcount == 1
+
+
 def allow(store, owner, peer):
     with closing(registry.connect(store.path)) as db, db:
         identity.allow_peer(db, owner, peer)
@@ -90,7 +96,7 @@ def main():
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('init')
     for action, fields in (('register',('agent','session')),('allow',('owner','peer')),
-                           ('issue',('session','file')),('revoke',('file',))):
+                           ('issue',('session','file')),('revoke',('file',)),('admin',('session',))):
         command = commands.add_parser(action)
         for field in fields:
             command.add_argument(field,type=Path if field=='file' else str)
@@ -119,6 +125,11 @@ def main():
             sys.exit(exists())
         print(url)
         print(identity.join_command(url))
+    elif cfg.action == 'admin':
+        if not promote(store,cfg.session):
+            print('unknown',file=sys.stderr)
+            sys.exit(4)
+        print(f'admin {cfg.session}')
     elif cfg.action == 'allow':
         allow(store,cfg.owner,cfg.peer)
     elif cfg.action == 'issue':

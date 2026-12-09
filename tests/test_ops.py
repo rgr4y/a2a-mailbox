@@ -80,3 +80,23 @@ class OpsTest(unittest.TestCase):
                     ops.main()
                 self.assertEqual(raised.exception.code, 3)
                 self.assertEqual(err.getvalue().strip(), 'exists')
+
+    def test_admin_promotes_existing_session_and_exit_4_when_unknown(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            ops.register(store, 'rob', 'laptop')
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {'A2A_STATE': directory}), \
+                 mock.patch('sys.argv', ['ops', 'admin', 'laptop']), redirect_stdout(out):
+                ops.main()
+            self.assertEqual(out.getvalue(), 'admin laptop\n')
+            with closing(registry.connect(store.path)) as db:
+                self.assertTrue(identity.is_admin(db, 'laptop'))
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, {'A2A_STATE': directory}), \
+                 mock.patch('sys.argv', ['ops', 'admin', 'ghost']), mock.patch('sys.stderr', err), \
+                 self.assertRaises(SystemExit) as raised:
+                ops.main()
+            self.assertEqual((raised.exception.code, err.getvalue().strip()), (4, 'unknown'))
+            with closing(registry.connect(store.path)) as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM logical_sessions WHERE id='ghost'").fetchone())
