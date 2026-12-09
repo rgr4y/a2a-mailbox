@@ -27,7 +27,7 @@ ROUTES = [(method, re.compile(path), action, schema) for method,path,action,sche
 )]
 SCHEMA = json.loads((Path(__file__).resolve().parent.parent / 'contract/v1/schema.json').read_bytes())
 VALIDATORS = {name: Draft202012Validator({**SCHEMA, '$ref': f'#/$defs/{name}'})
-              for name in ('PageQuery','Open','Send','Empty')}
+              for name in ('PageQuery','Open','Send','Empty','Enroll')}
 LOG = logging.getLogger('a2a.audit')
 
 
@@ -79,6 +79,10 @@ def inputs(env, schema):
     key = env.get('HTTP_IDEMPOTENCY_KEY','')
     if not identity.IDENTIFIER.fullmatch(key):
         raise invalid('idempotency_key')
+    return {'key':key,'body':json_body(env,schema)}
+
+
+def json_body(env, schema):
     length = env.get('CONTENT_LENGTH') or '0'
     if re.fullmatch(r'[0-9]{1,10}',length) is None:
         raise invalid('content_length')
@@ -101,7 +105,7 @@ def inputs(env, schema):
     else:
         raise invalid('body_required')
     check(schema,data,invalid)
-    return {'key':key,'body':data}
+    return data
 
 
 def clock_ms():
@@ -139,51 +143,65 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None):
         existed = False
         action = 'unknown'
         try:
-            for method,pattern,mapped,schema in ROUTES:
-                if method == env['REQUEST_METHOD'] and (match := pattern.fullmatch(env['PATH_INFO'])):
-                    action = mapped
-                    ids = match.groups()
-                    target = ids[0] if ids else None
-                    message = ids[1] if len(ids) == 2 else None
-                    break
+            if env['REQUEST_METHOD'] == 'POST' and env['PATH_INFO'] == '/v1/enroll':
+                # The only unauthenticated route. The code and token stay out of audit and logs.
+                action = 'enroll'
+                if env.get('QUERY_STRING'):
+                    raise invalid('query_not_allowed')
+                args = {'body':json_body(env,'Enroll')}
+                with closing(registry.connect(store.path)) as db, db:
+                    db.execute('BEGIN IMMEDIATE')
+                    enrolled = identity.redeem_invite(db,args['body']['code'],clock())
+                if enrolled is None:
+                    raise delivery.missing()
+                target, token = enrolled
+                status, result = 200, {'token':token}
             else:
-                detail = 'route'
-                raise delivery.missing()
-            with closing(registry.connect(store.path)) as db:
-                auth = env.get('HTTP_AUTHORIZATION')
-                if token := identity.AUTHORIZATION.fullmatch(auth or ''):
-                    digest = identity.digest(token[1])
-                    if db.execute('SELECT 1 FROM credentials WHERE digest=?',(digest,)).fetchone():
-                        credential = digest.hex()
-                caller = identity.authenticate(db,auth)
-                if caller is None:
-                    raise delivery.Error(401,'unauthenticated')
-                actor = caller.session
-                try:
-                    args = inputs(env,schema)
-                    parse_error = None
-                except delivery.Error as e:
-                    parse_error = e
-                with db:
-                    db.execute('BEGIN IMMEDIATE' if schema is not None else 'BEGIN')
+                for method,pattern,mapped,schema in ROUTES:
+                    if method == env['REQUEST_METHOD'] and (match := pattern.fullmatch(env['PATH_INFO'])):
+                        action = mapped
+                        ids = match.groups()
+                        target = ids[0] if ids else None
+                        message = ids[1] if len(ids) == 2 else None
+                        break
+                else:
+                    detail = 'route'
+                    raise delivery.missing()
+                with closing(registry.connect(store.path)) as db:
+                    auth = env.get('HTTP_AUTHORIZATION')
+                    if token := identity.AUTHORIZATION.fullmatch(auth or ''):
+                        digest = identity.digest(token[1])
+                        if db.execute('SELECT 1 FROM credentials WHERE digest=?',(digest,)).fetchone():
+                            credential = digest.hex()
                     caller = identity.authenticate(db,auth)
                     if caller is None:
                         raise delivery.Error(401,'unauthenticated')
-                    now = clock()
-                    if parse_error:
-                        if target is not None and registry.get_active(db,actor,target,now) is None:
-                            raise delivery.missing()
-                        raise parse_error
-                    if schema is None and args['after'] is not None:
-                        try:
-                            cursor_seq = store.position(actor,action,target,args['after'])
-                        except delivery.Error:
-                            pass
-                    elif schema is not None:
-                        existed = replay_exists(db,actor,action,target,message,args['key'])
-                    status, result = store.run(db,actor,action,now,mailbox=target,message=message,**args)
-                    if action == 'open':
-                        target = result['id']
+                    actor = caller.session
+                    try:
+                        args = inputs(env,schema)
+                        parse_error = None
+                    except delivery.Error as e:
+                        parse_error = e
+                    with db:
+                        db.execute('BEGIN IMMEDIATE' if schema is not None else 'BEGIN')
+                        caller = identity.authenticate(db,auth)
+                        if caller is None:
+                            raise delivery.Error(401,'unauthenticated')
+                        now = clock()
+                        if parse_error:
+                            if target is not None and registry.get_active(db,actor,target,now) is None:
+                                raise delivery.missing()
+                            raise parse_error
+                        if schema is None and args['after'] is not None:
+                            try:
+                                cursor_seq = store.position(actor,action,target,args['after'])
+                            except delivery.Error:
+                                pass
+                        elif schema is not None:
+                            existed = replay_exists(db,actor,action,target,message,args['key'])
+                        status, result = store.run(db,actor,action,now,mailbox=target,message=message,**args)
+                        if action == 'open':
+                            target = result['id']
         except delivery.Error as e:
             status, result = e.status, {'code':e.code}
             detail = getattr(e,'detail',None) or detail or e.code
@@ -211,7 +229,7 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None):
                 'user_agent':env.get('HTTP_USER_AGENT','')[:200] or None,
                 'idempotency_key':args['key'] if validated and 'key' in args else None,
                 'replayed':int(existed and ok),'cursor_seq':cursor_seq,
-                'result_id':(result.get('id') or result.get('message_id')) if ok else None,
+                'result_id':(result.get('id') or result.get('message_id')) if ok and action != 'enroll' else None,
                 'participants':json.dumps(args['body'].get('participants',[])) if validated and action == 'open' else None,
                 'items':len(result['items']) if ok and 'items' in result else None,
                 'detail':detail,

@@ -159,6 +159,24 @@ class AuditHttpTest(unittest.TestCase):
                        cursor.partition('_')[2], 'cursor.key'):
             self.assertNotIn(secret, dump)
 
+    def test_enroll_row_has_no_secrets(self):
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.register(db, identity.Identity('d', 'd'))
+            code = identity.create_invite(db, 'd', NOW + DAY)
+        with self.assertLogs('a2a', 'DEBUG') as logs:
+            http.LOG.info('sentinel')
+            status, out = self.request('POST', '/enroll', None, body={'code': code})
+            self.assertEqual(status, 200)
+            self.assertEqual(self.request('POST', '/enroll', None, body={'code': code}), (404, {'code': 'not_found'}))
+        ok, again = rows(self.path)
+        self.assertEqual((ok['actor'], ok['action'], ok['target'], ok['status'], ok['credential']),
+                         (None, 'enroll', 'd', 200, None))
+        self.assertEqual((ok['result_id'], ok['idempotency_key'], ok['body'], ok['detail']), (None, None, None, None))
+        self.assertEqual((again['target'], again['status'], again['detail']), (None, 404, 'not_found'))
+        dump = json.dumps(rows(self.path)) + '\n'.join(logs.output) + json.dumps(self.events)
+        for secret in (code, out['token']):
+            self.assertNotIn(secret, dump)
+
     def test_audit_failure_does_not_change_response(self):
         box = self.open_box()
         want = self.request('GET', '/mailboxes')

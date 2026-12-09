@@ -250,6 +250,19 @@
       "required": [],
       "additionalProperties": false
     },
+    "Enroll": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
     "Receipt": {
       "type": "object",
       "properties": {

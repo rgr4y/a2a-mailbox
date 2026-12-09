@@ -21,6 +21,7 @@ class HttpTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         store = delivery.Store(Path(temp.name) / 'mail.sqlite', b'Z' * 32)
         store.install()
+        self.store = store
         self.assertTrue(hasattr(http, 'application'), 'HTTP application not implemented')
         self.audit = []
         self.server = make_server('127.0.0.1', 0, http.application(store, clock=lambda: 1000, audit=self.audit.append), handler_class=Quiet)
@@ -51,6 +52,50 @@ class HttpTest(unittest.TestCase):
             out = client.getresponse()
             self.assertEqual(out.getheader('Content-Type'),'application/json')
             return out.status, json.loads(out.read())
+
+    def invite(self, expires_at=2000):
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.register(db,identity.Identity('d','d'))
+            return identity.create_invite(db,'d',expires_at)
+
+    def enroll(self, body, media='application/json'):
+        if not isinstance(body,bytes):
+            body = json.dumps(body).encode()
+        with closing(HTTPConnection('127.0.0.1',self.server.server_port,timeout=3)) as client:
+            client.request('POST','/v1/enroll',body,{'Content-Type':media})
+            out = client.getresponse()
+            self.assertEqual(out.getheader('Content-Type'),'application/json')
+            return out.status, json.loads(out.read())
+
+    def test_enroll_exchanges_code_for_token_once(self):
+        code = self.invite()
+        status, out = self.enroll({'code':code})
+        self.assertEqual(status,200)
+        self.assertEqual(set(out),{'token'})
+        self.token['d'] = out['token']
+        self.assertEqual(self.request('GET','/mailboxes','d')[0],200)
+        self.assertEqual(self.enroll({'code':code}),(404,{'code':'not_found'}))
+
+    def test_enroll_unknown_and_expired_codes_look_identical(self):
+        expired = self.invite(expires_at=1000)
+        self.assertEqual(self.enroll({'code':expired}),(404,{'code':'not_found'}))
+        self.assertEqual(self.enroll({'code':'A'*43}),(404,{'code':'not_found'}))
+
+    def test_enroll_rejects_bad_input(self):
+        code = self.invite()
+        self.assertEqual(self.enroll({'code':'short'}),(400,{'code':'invalid_request'}))
+        self.assertEqual(self.enroll({'code':code,'x':1})[0],400)
+        self.assertEqual(self.enroll({'code':code},media='text/plain')[0],415)
+        self.assertEqual(self.enroll(b' '*32769)[0],413)
+        self.assertEqual(self.enroll(b'{}')[0],400)
+        self.assertEqual(self.enroll({'code':code})[0],200)
+
+    def test_enroll_audit_has_no_secrets(self):
+        code = self.invite()
+        token = self.enroll({'code':code})[1]['token']
+        self.assertEqual(self.audit[-1],{'actor':None,'action':'enroll','target':'d','outcome':'200'})
+        self.assertNotIn(code,json.dumps(self.audit))
+        self.assertNotIn(token,json.dumps(self.audit))
 
     def test_workflow_can_exchange_only_as_authenticated_caller(self):
         self.assertEqual(self.request('GET','/mailboxes',None),(401,{'code':'unauthenticated'}))
