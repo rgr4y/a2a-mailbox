@@ -48,6 +48,8 @@ docker compose exec -T mailbox python -m a2a.ops issue REVIEW_SESSION /state/rev
 
 Replace the uppercase labels with registered IDs. `register` exits 3 (prints `exists`) if the session is already registered; `register --admin` makes an admin session, which can create invites; `ops admin SESSION` promotes an existing one (prints `admin SESSION`, or exits 4 with `unknown` if there is no such session). By default every enrolled session may open a mailbox with any other, so `allow` is optional. It matters only under `A2A_REQUIRE_GRANTS=1` (see Settings), where it grants one logical session the right to invite the other at mailbox creation; the coordinator must already be registered. `issue` creates a new `0600` file without printing the token. Provision the file to the intended client through a protected channel without putting its contents in a prompt, environment dump, shell argument, or log. To rotate, issue to a new file for the same logical session, provision and verify it, then use `docker compose exec -T mailbox python -m a2a.ops revoke /state/reviewer.token`. Remove the revoked token file locally and from the client. Revocation does not close existing mailboxes.
 
+To delete sessions that hold no unrevoked credential (revoked, or invited and never joined), use the console's Sessions tab (**PRUNE** per row, **PRUNE ALL DEAD**), or `ops prune-session SESSION` (prints `pruned SESSION`; exits 4 `unknown`, 5 `active`) and `ops prune-dead` (one `pruned SESSION` line each, then a count). Pruning is permanent: it removes the session's credentials, grants, pending invites, the mailboxes it owns with every message in them, and the messages it sent to other sessions' mailboxes (with their receipts). `prune-dead` also deletes invites nobody has redeemed yet. The API routes are admin-only `DELETE /v1/sessions/{id}` and `POST /v1/sessions/prune` (see `contract/v1/README.md`).
+
 ## Invite a machine
 
 Normally no shell is needed:
@@ -102,7 +104,7 @@ docker compose --profile console run --rm -v ./console:/console:rw console \
 
 Remove the revoked token file afterward. Active cookies for that operator are rejected on the next request.
 
-`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the Invite machine form. The console ignores it unless it is a regular file with mode `0600` or tighter; the form then returns `invites_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`.
+`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the Invite machine form and the prune buttons. The console ignores it unless it is a regular file with mode `0600` or tighter; invites then return `invites_unavailable` and prunes `admin_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`.
 
 ### Start and stop
 
