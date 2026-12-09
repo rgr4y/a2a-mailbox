@@ -114,6 +114,12 @@
             },
             "expires_at": {
               "$ref": "#/$defs/Timestamp"
+            },
+            "participants": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OpaqueId"
+              }
             }
           },
           "required": [
@@ -121,7 +127,8 @@
             "owner",
             "created_at",
             "type",
-            "expires_at"
+            "expires_at",
+            "participants"
           ],
           "additionalProperties": false
         }

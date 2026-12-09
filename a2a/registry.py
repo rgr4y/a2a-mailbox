@@ -69,13 +69,13 @@ def open_sticky(db: Connection, caller: str, now: int) -> Mailbox:
     return Mailbox(*db.execute(f"SELECT {FIELDS} FROM mailboxes m WHERE owner=? AND type='sticky'", (caller,)).fetchone())
 
 
-def open_temporary(db: Connection, caller: str, peers: list[str], now: int) -> Mailbox:
+def open_temporary(db: Connection, caller: str, peers: list[str], now: int, *, require_grants: bool = False) -> Mailbox:
     if len(peers) > 32 or len(set(peers)) != len(peers) or caller in peers:
         raise ValueError('Invalid participant list')
     # Acquire the write transaction before checking grants when using a default connection.
     if not db.in_transaction:
         db.execute('BEGIN IMMEDIATE')
-    if any(not approved_peer(db,caller,peer) for peer in peers):
+    if require_grants and any(not approved_peer(db,caller,peer) for peer in peers):
         raise UnapprovedPeer()
     mailbox_id = token_urlsafe(24)
     row = db.execute('''INSERT INTO mailboxes (id,type,owner,created_at,expires_at)
@@ -83,6 +83,10 @@ def open_temporary(db: Connection, caller: str, peers: list[str], now: int) -> M
         (mailbox_id,caller,now,now + DAY_MS)).fetchone()
     db.executemany('INSERT INTO participants VALUES (?,?)', ((mailbox_id,p) for p in peers))
     return Mailbox(*row)
+
+
+def participants(db: Connection, box: Mailbox) -> list[str]:
+    return [box.owner, *sorted(r[0] for r in db.execute('SELECT session FROM participants WHERE mailbox=?', (box.id,)))]
 
 
 def get_active(db: Connection, caller: str, mailbox_id: str, now: int) -> Mailbox | None:

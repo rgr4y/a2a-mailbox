@@ -67,6 +67,20 @@ class HttpTest(unittest.TestCase):
             self.assertEqual(out.getheader('Content-Type'),'application/json')
             return out.status, json.loads(out.read())
 
+    def test_temporary_mailbox_lists_participants(self):
+        status, box = self.request('POST','/mailboxes',key='k1',body={'type':'temporary','participants':['c']})
+        self.assertEqual(status,201)
+        self.assertEqual(box['participants'],['a','c'])
+        status, out = self.request('GET','/mailboxes','c')
+        self.assertEqual(status,200)
+        self.assertEqual([m['participants'] for m in out['items']],[['a','c']])
+
+    def test_unapproved_peer_when_grants_required(self):
+        self.store.require_grants = True
+        self.assertEqual(self.request('POST','/mailboxes',key='k1',body={'type':'temporary','participants':['c']}),
+                         (403,{'code':'unapproved_peer'}))
+        self.assertEqual(self.request('POST','/mailboxes',key='k2',body={'type':'temporary','participants':['b']})[0],201)
+
     def test_session_reports_caller_identity(self):
         self.assertEqual(self.request('GET','/session','b'),(200,{'session':'b','agent':'b'}))
         self.assertEqual(self.request('GET','/session',None),(401,{'code':'unauthenticated'}))

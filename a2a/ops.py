@@ -13,7 +13,8 @@ from . import delivery, identity, registry
 
 
 def load(root):
-    return delivery.Store(root / 'mail.sqlite', (root / 'cursor.key').read_bytes())
+    return delivery.Store(root / 'mail.sqlite', (root / 'cursor.key').read_bytes(),
+                          require_grants=os.environ.get('A2A_REQUIRE_GRANTS') == '1')
 
 
 def bootstrap(root):

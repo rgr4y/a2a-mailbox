@@ -5,6 +5,16 @@ from a2a.identity import Identity, allow_peer, register
 from a2a.registry import connect, install, open_sticky, open_temporary, list_active, get_active, UnapprovedPeer
 
 class RegistryTest(unittest.TestCase):
+    def test_open_temporary_without_grant_when_not_required(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with connect(Path(directory) / 'mail.sqlite') as db:
+                install(db)
+                for s in ('owner','other'):
+                    register(db, Identity(s,s))
+                box = open_temporary(db,'owner',['other'],0)
+                self.assertEqual([m.id for m in list_active(db,'other',1,0)],[box.id])
+            db.close()
+
     def test_restart_and_isolation(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'mail.sqlite'
@@ -14,9 +24,9 @@ class RegistryTest(unittest.TestCase):
                     register(db, Identity(s,s))
                 allow_peer(db,'owner','peer')
                 sticky = open_sticky(db,'owner',0)
-                temp = open_temporary(db,'owner',['peer'],0)
+                temp = open_temporary(db,'owner',['peer'],0,require_grants=True)
                 with self.assertRaises(UnapprovedPeer):
-                    open_temporary(db,'owner',['other'],0)
+                    open_temporary(db,'owner',['other'],0,require_grants=True)
             db.close()
             with connect(path) as db:
                 self.assertEqual(open_sticky(db,'owner',1).id,sticky.id)
