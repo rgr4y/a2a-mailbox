@@ -454,7 +454,8 @@ class ConsoleInviteTest(ConsoleBase):
         self.assertEqual(first['authorization'], 'Bearer ' + self.mailbox_token)
         self.assertEqual(first['content_type'], 'application/json')
         self.assertEqual(first['body'], {'name': 'laptop', 'label': 'codex'})
-        self.assertEqual(second['body'], {'name': 'desk'})
+        # No label from the form: the console sends label = name, not the mailbox's caller-agent default.
+        self.assertEqual(second['body'], {'name': 'desk', 'label': 'desk'})
         for call in (first, second):
             self.assertRegex(call['key'], r'^[A-Za-z0-9_-]{1,128}$')
         self.assertNotEqual(first['key'], second['key'])

@@ -104,7 +104,8 @@ def _read_mailbox_token(console_dir):
 
 
 def _read_invite_body(env):
-    """{name, label?} with identifier values, or None. Anything else (admin included) is refused."""
+    """{name, label} with identifier values, or None. Anything else (admin included) is refused.
+    A missing label becomes the name, so invited machines don't all inherit the console's agent label."""
     try:
         length = int(env.get('CONTENT_LENGTH') or 0)
     except ValueError:
@@ -120,7 +121,7 @@ def _read_invite_body(env):
         return None
     if not all(isinstance(v, str) and ID_RE.fullmatch(v) for v in data.values()):
         return None
-    return {k: data[k] for k in ('name', 'label') if k in data}
+    return {'name': data['name'], 'label': data.get('label', data['name'])}
 
 
 def _post_invite(mailbox_url, token, body, timeout=MAILBOX_TIMEOUT_S):
