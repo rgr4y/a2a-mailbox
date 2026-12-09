@@ -142,3 +142,18 @@ class OpsTest(unittest.TestCase):
             self.assertEqual(self.run_ops(directory, 'prune-dead'), (0, '0 pruned\n', ''))
             with closing(registry.connect(store.path)) as db:
                 self.assertEqual([r[0] for r in db.execute('SELECT id FROM logical_sessions ORDER BY id')], ['invited', 'live'])
+
+    def test_flush_requires_yes_and_wipes_everything(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            ops.register(store, 'rob', 'console', admin=True)
+            ops.invite(store, 'rob', 'laptop', 'https://x.example')
+            self.assertEqual(self.run_ops(directory, 'flush'), (2, '', 'refusing to flush without --yes'))
+            self.assertEqual(self.run_ops(directory, 'session-exists', 'console'), (0, '', ''))
+            self.assertEqual(self.run_ops(directory, 'flush', '--yes'),
+                             (0, 'flushed sessions=2 mailboxes=0 messages=0\n', ''))
+            self.assertEqual(self.run_ops(directory, 'session-exists', 'console'), (4, '', 'unknown'))
+            with closing(registry.connect(store.path)) as db:
+                for table in ('logical_sessions', 'invites', 'credentials'):
+                    self.assertEqual(db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0], 0)
+            ops.register(store, 'rob', 'console', admin=True)  # schema kept

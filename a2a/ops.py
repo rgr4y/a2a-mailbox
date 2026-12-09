@@ -107,6 +107,18 @@ def prune_dead(store, now_ms=None):
         return pruned
 
 
+def session_exists(store, session):
+    with closing(registry.connect(store.path)) as db:
+        return db.execute('SELECT 1 FROM logical_sessions WHERE id=?', (session,)).fetchone() is not None
+
+
+def flush(store):
+    """Wipe every row of mail.sqlite, schema kept; returns the counts from before."""
+    with closing(registry.connect(store.path)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        return delivery.flush(db)
+
+
 def exists():
     print('exists',file=sys.stderr)
     return 3
@@ -122,11 +134,13 @@ def main():
     commands.add_parser('init')
     for action, fields in (('register',('agent','session')),('allow',('owner','peer')),
                            ('issue',('session','file')),('revoke',('file',)),('admin',('session',)),
-                           ('prune-session',('session',)),('prune-dead',())):
+                           ('prune-session',('session',)),('prune-dead',()),('session-exists',('session',)),
+                           ('flush',())):
         command = commands.add_parser(action)
         for field in fields:
             command.add_argument(field,type=Path if field=='file' else str)
     commands.choices['register'].add_argument('--admin',action='store_true')
+    commands.choices['flush'].add_argument('--yes',action='store_true',help='required: deletes every session, mailbox and message')
     command = commands.add_parser('invite')
     for field in ('agent','session','origin'):
         command.add_argument(field)
@@ -167,6 +181,16 @@ def main():
         for session in pruned:
             print(f'pruned {session}')
         print(f'{len(pruned)} pruned')
+    elif cfg.action == 'session-exists':
+        if not session_exists(store,cfg.session):
+            print('unknown',file=sys.stderr)
+            sys.exit(4)
+    elif cfg.action == 'flush':
+        if not cfg.yes:
+            print('refusing to flush without --yes',file=sys.stderr)
+            sys.exit(2)
+        counts = flush(store)
+        print('flushed ' + ' '.join(f'{k}={v}' for k, v in counts.items()))
     elif cfg.action == 'allow':
         allow(store,cfg.owner,cfg.peer)
     elif cfg.action == 'issue':
