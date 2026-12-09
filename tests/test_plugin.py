@@ -423,7 +423,7 @@ class PluginTest(unittest.TestCase):
             self.assertEqual(call(None,'doctor')['code'],'session_not_opted_in')
             self.assertEqual(call('not-a-uuid','doctor')['code'],'session_not_opted_in')
             self.assertEqual(hook(first),'')
-            self.assertEqual(audit,[])
+            self.assertEqual([a['action'] for a in audit],['session','list'])  # default profile configured: discovery only
             self.assertEqual(call(first,'doctor'),{'ok':True,'configured':True,'authenticated':True,'reachable':True,
                                                    'session':'test','label':'tester','profile':'default','origin':origin})
             box = call(first,'open_sticky',key='open')['id']
@@ -433,3 +433,133 @@ class PluginTest(unittest.TestCase):
             self.assertIn('MCP',hook(first))
             self.assertEqual(hook(second),'')
 
+
+    def machine(self, root, name, origin, token, profile='default'):
+        """A second machine: its own config and state dirs, holding one profile for session `name`."""
+        (root / name).mkdir()
+        write_profile(root / name / 'config',profile,origin,token)
+        return {'PATH':os.environ['PATH'],'HOME':str(root),'A2A_CONFIG_DIR':str(root/name/'config'),
+                'A2A_STATE_DIR':str(root/name/'state'),'A2A_ALLOW_LOOPBACK_TEST':'1'}
+
+    def peer_token(self, root, name='laptop2'):
+        self.add_peer(root,name)
+        with closing(registry.connect(root / 'server.sqlite')) as db, db:
+            return identity.issue(db,name)
+
+    def mcp(self, env, session, tool, **arguments):
+        req = {'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':tool,'arguments':arguments}}
+        out = subprocess.run([sys.executable,str(PLUGIN),'mcp'],input=json.dumps(req)+'\n',capture_output=True,
+                             text=True,env=env|{'CLAUDE_CODE_SESSION_ID':session},check=True).stdout
+        return json.loads(json.loads(out)['result']['content'][0]['text'])
+
+    def ring(self, env, session, name='UserPromptSubmit'):
+        done = subprocess.run([sys.executable,str(PLUGIN),'hook'],input=json.dumps({'session_id':session,'hook_event_name':name}),
+                              capture_output=True,text=True,env=env,check=True)
+        self.assertEqual(done.stderr,'')
+        return done.stdout
+
+    def test_hook_auto_binds_conversation_started_by_peer(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            env = self.machine(root,'b',origin,self.peer_token(root),profile='work')
+            mcp_env, b = env|{'A2A_PROFILE':'work'}, str(uuid4())
+            sticky = self.mcp(mcp_env,b,'open_sticky',key='open')['id']  # B opted in under a non-default profile
+            self.assertEqual(self.ring(env,b),'')
+            sent, _ = self.tool(root,'send_to',peer='laptop2',key='k1',text='PRIVATE BODY')
+            bell = self.ring(env,b)
+            self.assertIn('A mailbox message is waiting',bell)
+            self.assertNotIn('PRIVATE BODY',bell)
+            self.assertNotIn(sent['mailbox'],bell)
+            self.assertEqual(self.mcp(mcp_env,b,'bound')['mailboxes'],[sticky,sent['mailbox']])
+            self.assertEqual([m['text'] for m in self.mcp(mcp_env,b,'read',mailbox=sent['mailbox'])['items']],['PRIVATE BODY'])
+            self.assertEqual([a['action'] for a in audit].count('session'),2)  # A's send_to, then B's hook once, cached
+            self.ring(env,b)
+            self.assertEqual([a['action'] for a in audit].count('session'),2)
+
+    def test_hook_never_binds_sticky_of_others(self):
+        def extra(app):
+            """Add listed items the server would never send this caller, to prove the hook filters them itself."""
+            def wrapped(environ, start_response):
+                if environ['REQUEST_METHOD'] != 'GET' or environ['PATH_INFO'] != '/v1/mailboxes' or environ.get('QUERY_STRING'):
+                    return app(environ,start_response)
+                page = json.loads(b''.join(app(environ,lambda *a, **k: None)))
+                page['items'] += [{'id':'stranger','type':'temporary','participants':['x','y']},
+                                  {'id':'oddsticky','type':'sticky','participants':['test']}]
+                start_response('200 OK',[('Content-Type','application/json')])
+                return [json.dumps(page).encode()]
+            return wrapped
+        with mailbox_server(wrap=extra) as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            first, second = str(uuid4()), str(uuid4())
+            box, _ = self.tool(root,'open_sticky',first,key='open')
+            self.tool(root,'send',first,mailbox=box['id'],key='s',text='hello')
+            self.assertIn('MCP',self.ring(self.enroll_env(root),first))
+            self.assertEqual(self.ring(self.enroll_env(root),second),'')
+            self.assertEqual(self.tool(root,'bound',first)[0]['mailboxes'],[box['id']])
+            self.assertEqual(self.tool(root,'bound',second)[0]['mailboxes'],[])
+
+    def test_hook_discovery_failure_is_silent(self):
+        def no_list(app):
+            def wrapped(environ, start_response):
+                if environ['PATH_INFO'] in ('/v1/mailboxes','/v1/session') and environ['REQUEST_METHOD'] == 'GET':
+                    start_response('503 Service Unavailable',[('Content-Type','application/json')])
+                    return [b'{"code":"unavailable"}']
+                return app(environ,start_response)
+            return wrapped
+        with mailbox_server(wrap=no_list) as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            me, fresh = str(uuid4()), str(uuid4())
+            box, _ = self.tool(root,'open_sticky',me,key='open')
+            self.tool(root,'send',me,mailbox=box['id'],key='s',text='hello')
+            self.assertIn('A mailbox message is waiting',self.ring(self.enroll_env(root),me))
+            self.assertEqual(self.ring(self.enroll_env(root),fresh),'')
+            self.assertFalse((root / 'state/profiles/default' / f'{fresh}.sqlite').exists())
+
+    def test_hook_list_failure_still_rings_bound_mailbox(self):
+        refused = []
+        def no_list(app):
+            def wrapped(environ, start_response):
+                if environ['PATH_INFO'] == '/v1/mailboxes' and environ['REQUEST_METHOD'] == 'GET':
+                    refused.append(1)
+                    start_response('503 Service Unavailable',[('Content-Type','application/json')])
+                    return [b'{"code":"unavailable"}']
+                return app(environ,start_response)
+            return wrapped
+        with mailbox_server(wrap=no_list) as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            me = str(uuid4())
+            box, _ = self.tool(root,'open_sticky',me,key='open')
+            self.tool(root,'send',me,mailbox=box['id'],key='s',text='hello')
+            self.assertIn('A mailbox message is waiting',self.ring(self.enroll_env(root),me))
+            self.assertEqual((len(refused),[a['action'] for a in audit][-2:]),(1,['session','read']))
+
+    def test_hook_default_fallback_only_without_other_state(self):
+        with mailbox_server() as (root, token, origin, audit):
+            config = root / 'config'
+            write_profile(config,'default',origin,token)
+            write_profile(config,'work',origin,token)
+            me = str(uuid4())
+            self.tool(root,'open_sticky',me,key='open')  # state under default
+            env = self.enroll_env(root)
+            work = env|{'A2A_PROFILE':'work','CLAUDE_CODE_SESSION_ID':(other := str(uuid4()))}
+            req = {'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'open_sticky','arguments':{'key':'o'}}}
+            subprocess.run([sys.executable,str(PLUGIN),'mcp'],input=json.dumps(req)+'\n',capture_output=True,text=True,env=work,check=True)
+            self.ring(env,other)
+            self.assertTrue((root / 'state/profiles/work' / f'{other}.sqlite').exists())
+            self.assertFalse((root / 'state/profiles/default' / f'{other}.sqlite').exists())
+            claude = str(uuid4())
+            self.ring(env|{'A2A_CLAUDE_SESSION':claude},claude)
+            self.assertFalse((root / 'state/profiles/default' / f'{claude}.sqlite').exists())
+
+    def test_hook_rings_for_fresh_session_on_joined_machine(self):
+        with mailbox_server() as (root, token, origin, audit):
+            write_profile(root / 'config','default',origin,token)
+            env, b = self.machine(root,'b',origin,self.peer_token(root)), str(uuid4())
+            self.assertFalse((root / 'b/state').exists())
+            sent, _ = self.tool(root,'send_to',peer='laptop2',key='k1',text='PRIVATE BODY')
+            bell = self.ring(env,b,'SessionStart')
+            self.assertIn('A mailbox message is waiting',bell)
+            self.assertNotIn('PRIVATE BODY',bell)
+            self.assertNotIn(sent['mailbox'],bell)
+            self.assertEqual(self.mcp(env,b,'bound')['mailboxes'],[sent['mailbox']])
+            self.assertEqual(self.ring(env,str(uuid4()).upper()),'')

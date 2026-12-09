@@ -162,7 +162,8 @@ def state(session, *, readonly=False):
     db = sqlite3.connect(path,timeout=2)
     db.executescript('''CREATE TABLE IF NOT EXISTS bindings(mailbox TEXT PRIMARY KEY, cursor TEXT);
         CREATE TABLE IF NOT EXISTS pending(batch TEXT PRIMARY KEY, mailbox TEXT NOT NULL,
-                                          base TEXT, next TEXT NOT NULL);''')
+                                          base TEXT, next TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);''')
     return db
 
 
@@ -217,18 +218,61 @@ def hook_sessions(session_id):
     """Find state for the hook's session without relying on the hook's environment.
 
     Codex starts plugin hooks without the MCP server's environment, so profile sessions are found
-    by the state file the MCP bridge created for this session ID under each profile.
+    by the state file the MCP bridge created for this session ID under each profile. A session with
+    no state anywhere falls back to a configured default profile, so a freshly joined machine hears
+    from its peers; never alongside another match, whose profile is the one its MCP bridge uses.
     """
     sessions = []
     claude = claude_session()
-    if claude is not None and claude.profile == session_id:
+    if claude is not None and claude.profile == session_id and claude.state.is_file():
         sessions.append(claude)
     if canonical_uuid(session_id) is not None and profile_sessions_dir().is_dir():
         for profile in sorted(profile_sessions_dir().iterdir()):
             session = profile_session(profile.name,session_id)
             if session is not None and session.state.is_file():
                 sessions.append(session)
+    default = profile_session('default',session_id)
+    if (default is not None and not sessions and (claude is None or claude.profile != session_id)
+            and config_path('default').is_file()
+            and config_path('default').with_suffix('.token').is_file()):
+        sessions.append(default)
     return sessions
+
+
+def discover(client, session, deadline):
+    """Bind live temporary mailboxes naming this session's server identity as a participant.
+
+    The identity comes from GET /v1/session once and is cached in the state file, which is only
+    created once there is something to keep. Sticky mailboxes are never bound here.
+    """
+    me = None
+    if session.state.is_file():
+        try:
+            with closing(state(session,readonly=True)) as db:
+                row = db.execute("SELECT value FROM meta WHERE key='session'").fetchone()
+                me = row[0] if row else None
+        except sqlite3.OperationalError:
+            pass  # state from before the meta table: look the identity up again
+    if me is None:
+        remaining = deadline-monotonic()
+        if remaining <= 0:
+            return
+        me = client.call('GET',timeout=min(0.65,remaining),base='/v1/session').get('session')
+        if not isinstance(me,str) or ID.fullmatch(me) is None:
+            return
+        with closing(state(session)) as db, db:
+            db.execute("INSERT INTO meta VALUES ('session',?) ON CONFLICT DO UPDATE SET value=excluded.value",(me,))
+    after, known = None, {box for box,_ in bindings(session)}
+    while (remaining := deadline-monotonic()) > 0:
+        page = client.call('GET',after=after,timeout=min(0.65,remaining))
+        found = [box['id'] for box in page.get('items') or () if box.get('type') == 'temporary'
+                 and me in (box.get('participants') or ()) and isinstance(box.get('id'),str) and ID.fullmatch(box['id']) and box['id'] not in known]
+        if found:
+            with closing(state(session)) as db, db:
+                db.executemany('INSERT INTO bindings(mailbox) VALUES (?) ON CONFLICT DO NOTHING',((box,) for box in found))
+        if not page.get('items') or not page.get('next_cursor') or page['next_cursor'] == after:
+            return
+        after = page['next_cursor']
 
 
 def hook(event):
@@ -237,12 +281,16 @@ def hook(event):
         return None
     deadline = monotonic()+2
     for session in hook_sessions(event.get('session_id')):
-        bound = bindings(session)
-        if not bound:
-            continue
         try:
             client = Client(session.profile)
         except Problem:
+            continue
+        try:
+            discover(client,session,deadline)
+        except (Problem,sqlite3.Error,ValueError,TypeError,AttributeError,KeyError,OSError):
+            pass  # discovery is best effort; the doorbell below still runs
+        bound = bindings(session)
+        if not bound:
             continue
         for box, cursor in bound:
             remaining = deadline-monotonic()
