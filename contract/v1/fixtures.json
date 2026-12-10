@@ -101,6 +101,220 @@
         "mailboxes": 1,
         "messages": 12
       }
+    ],
+    [
+      "Name",
+      "notarydash-otter"
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxx",
+        "prefix": "claude"
+      }
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxx",
+        "nick": "reviewer-1"
+      }
+    ],
+    [
+      "Registered",
+      {
+        "session": "claude-otter"
+      }
+    ],
+    [
+      "ChannelCreate",
+      {
+        "name": "notarydash-otter"
+      }
+    ],
+    [
+      "ChannelCreate",
+      {
+        "project": "notarydash"
+      }
+    ],
+    [
+      "Channel",
+      {
+        "id": "chan_c",
+        "type": "channel",
+        "name": "notarydash-otter",
+        "owner": "claude-otter",
+        "members": [
+          "claude-otter",
+          "session_b"
+        ],
+        "created_at": "2026-12-04T23:18:00Z"
+      }
+    ],
+    [
+      "Channel",
+      {
+        "id": "chan_c",
+        "type": "channel",
+        "name": "notarydash-otter",
+        "owner": null,
+        "members": [
+          "session_b"
+        ],
+        "created_at": "2026-12-04T23:18:00Z"
+      }
+    ],
+    [
+      "ChannelList",
+      {
+        "items": [
+          {
+            "id": "chan_c",
+            "type": "channel",
+            "name": "notarydash-otter",
+            "owner": "claude-otter",
+            "members": [
+              "claude-otter",
+              "session_b"
+            ],
+            "created_at": "2026-12-04T23:18:00Z"
+          }
+        ]
+      }
+    ],
+    [
+      "ChannelList",
+      {
+        "items": []
+      }
+    ],
+    [
+      "JoinResult",
+      {
+        "channel": {
+          "id": "chan_c",
+          "type": "channel",
+          "name": "notarydash-otter",
+          "owner": "claude-otter",
+          "members": [
+            "claude-otter",
+            "session_b"
+          ],
+          "created_at": "2026-12-04T23:18:00Z"
+        },
+        "recent": [
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          }
+        ],
+        "cursor": "opaque_example_2"
+      }
+    ],
+    [
+      "JoinResult",
+      {
+        "channel": {
+          "id": "chan_c",
+          "type": "channel",
+          "name": "notarydash-otter",
+          "owner": "claude-otter",
+          "members": [
+            "claude-otter",
+            "session_b"
+          ],
+          "created_at": "2026-12-04T23:18:00Z"
+        },
+        "recent": [],
+        "cursor": null
+      }
+    ],
+    [
+      "Left",
+      {
+        "left": true
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {
+          "chan_c": "opaque_example_2",
+          "chan_d": null
+        },
+        "timeout": 25
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {
+          "chan_c": null
+        },
+        "timeout": 1
+      }
+    ],
+    [
+      "WaitResult",
+      {
+        "ready": {
+          "chan_c": 2
+        }
+      }
+    ],
+    [
+      "WaitResult",
+      {
+        "ready": {}
+      }
+    ],
+    [
+      "Mailbox",
+      {
+        "id": "chan_c",
+        "type": "channel",
+        "name": "notarydash-otter",
+        "owner": "claude-otter",
+        "members": [
+          "claude-otter",
+          "session_b"
+        ],
+        "created_at": "2026-12-04T23:18:00Z"
+      }
+    ],
+    [
+      "MailboxPage",
+      {
+        "items": [
+          {
+            "id": "sticky_a",
+            "owner": "session_a",
+            "created_at": "2026-12-04T23:18:00Z",
+            "type": "sticky"
+          },
+          {
+            "id": "chan_c",
+            "type": "channel",
+            "name": "notarydash-otter",
+            "owner": "claude-otter",
+            "members": [
+              "claude-otter",
+              "session_b"
+            ],
+            "created_at": "2026-12-04T23:18:00Z"
+          }
+        ],
+        "next_cursor": null
+      }
     ]
   ],
   "review": [
@@ -437,6 +651,659 @@
         "mailboxes": 0,
         "messages": 0
       }
+    ],
+    [
+      "Name",
+      "#notarydash-otter"
+    ],
+    [
+      "Name",
+      "Notarydash"
+    ],
+    [
+      "Name",
+      "-otter"
+    ],
+    [
+      "Name",
+      ""
+    ],
+    [
+      "Name",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+      "Register",
+      {}
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxx"
+      }
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxx\n"
+      }
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxx",
+        "nick": "reviewer-1",
+        "prefix": "claude"
+      }
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxx",
+        "nick": "Reviewer"
+      }
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxx",
+        "prefix": "ppppppppppppppppppppppppp"
+      }
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxx",
+        "extra": 1
+      }
+    ],
+    [
+      "ChannelCreate",
+      {}
+    ],
+    [
+      "ChannelCreate",
+      {
+        "name": "notarydash-otter",
+        "project": "notarydash"
+      }
+    ],
+    [
+      "ChannelCreate",
+      {
+        "name": "#notarydash-otter"
+      }
+    ],
+    [
+      "ChannelCreate",
+      {
+        "project": "ppppppppppppppppppppppppp"
+      }
+    ],
+    [
+      "ChannelCreate",
+      {
+        "name": "notarydash-otter",
+        "extra": 1
+      }
+    ],
+    [
+      "Channel",
+      {
+        "id": "chan_c",
+        "type": "channel",
+        "name": "notarydash-otter",
+        "members": [
+          "claude-otter",
+          "session_b"
+        ],
+        "created_at": "2026-12-04T23:18:00Z"
+      }
+    ],
+    [
+      "Channel",
+      {
+        "id": "chan_c",
+        "type": "channel",
+        "name": "notarydash-otter",
+        "owner": "claude-otter",
+        "members": [
+          "claude-otter",
+          "session_b"
+        ],
+        "created_at": "2026-12-04T23:18:00Z",
+        "expires_at": "2026-12-04T23:18:00Z"
+      }
+    ],
+    [
+      "Channel",
+      {
+        "id": "chan_c",
+        "type": "channel",
+        "name": "notarydash-otter",
+        "owner": "claude-otter",
+        "members": [
+          "claude-otter",
+          "claude-otter"
+        ],
+        "created_at": "2026-12-04T23:18:00Z"
+      }
+    ],
+    [
+      "Mailbox",
+      {
+        "id": "chan_c",
+        "type": "channel",
+        "name": "notarydash-otter",
+        "owner": "claude-otter",
+        "members": [
+          "claude-otter",
+          "session_b"
+        ],
+        "created_at": "2026-12-04T23:18:00Z",
+        "participants": [
+          "claude-otter"
+        ]
+      }
+    ],
+    [
+      "JoinResult",
+      {
+        "channel": {
+          "id": "chan_c",
+          "type": "channel",
+          "name": "notarydash-otter",
+          "owner": "claude-otter",
+          "members": [
+            "claude-otter",
+            "session_b"
+          ],
+          "created_at": "2026-12-04T23:18:00Z"
+        },
+        "recent": [
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          },
+          {
+            "id": "m3",
+            "sender": "claude-otter",
+            "created_at": "2026-12-04T23:18:00Z",
+            "text": "Who takes the parser task?"
+          }
+        ],
+        "cursor": null
+      }
+    ],
+    [
+      "JoinResult",
+      {
+        "channel": {
+          "id": "chan_c",
+          "type": "channel",
+          "name": "notarydash-otter",
+          "owner": "claude-otter",
+          "members": [
+            "claude-otter",
+            "session_b"
+          ],
+          "created_at": "2026-12-04T23:18:00Z"
+        },
+        "recent": []
+      }
+    ],
+    [
+      "Left",
+      {
+        "left": false
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {
+          "chan_c": null
+        },
+        "timeout": 0
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {
+          "chan_c": null
+        },
+        "timeout": 26
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {
+          "chan_c": null
+        },
+        "timeout": 2.5
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {
+          "chan_c": null
+        }
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {},
+        "timeout": 25
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {
+          "box_0": null,
+          "box_1": null,
+          "box_2": null,
+          "box_3": null,
+          "box_4": null,
+          "box_5": null,
+          "box_6": null,
+          "box_7": null,
+          "box_8": null,
+          "box_9": null,
+          "box_10": null,
+          "box_11": null,
+          "box_12": null,
+          "box_13": null,
+          "box_14": null,
+          "box_15": null,
+          "box_16": null,
+          "box_17": null,
+          "box_18": null,
+          "box_19": null,
+          "box_20": null,
+          "box_21": null,
+          "box_22": null,
+          "box_23": null,
+          "box_24": null,
+          "box_25": null,
+          "box_26": null,
+          "box_27": null,
+          "box_28": null,
+          "box_29": null,
+          "box_30": null,
+          "box_31": null,
+          "box_32": null,
+          "box_33": null,
+          "box_34": null,
+          "box_35": null,
+          "box_36": null,
+          "box_37": null,
+          "box_38": null,
+          "box_39": null,
+          "box_40": null,
+          "box_41": null,
+          "box_42": null,
+          "box_43": null,
+          "box_44": null,
+          "box_45": null,
+          "box_46": null,
+          "box_47": null,
+          "box_48": null,
+          "box_49": null,
+          "box_50": null,
+          "box_51": null,
+          "box_52": null,
+          "box_53": null,
+          "box_54": null,
+          "box_55": null,
+          "box_56": null,
+          "box_57": null,
+          "box_58": null,
+          "box_59": null,
+          "box_60": null,
+          "box_61": null,
+          "box_62": null,
+          "box_63": null,
+          "box_64": null
+        },
+        "timeout": 25
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {
+          "bad id": null
+        },
+        "timeout": 25
+      }
+    ],
+    [
+      "WaitRequest",
+      {
+        "cursors": {
+          "chan_c": ""
+        },
+        "timeout": 25
+      }
+    ],
+    [
+      "WaitResult",
+      {
+        "ready": {
+          "chan_c": 0
+        }
+      }
+    ],
+    [
+      "WaitResult",
+      {}
     ]
   ]
 }
