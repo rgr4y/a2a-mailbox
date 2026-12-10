@@ -14,7 +14,6 @@ from pathlib import Path
 import re
 from secrets import token_urlsafe
 import sqlite3
-import stat
 import sys
 from time import monotonic, sleep, time
 from urllib.parse import urlencode, urlsplit
@@ -24,7 +23,6 @@ ID = re.compile(r'[A-Za-z0-9_-]{1,128}')
 NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,47}')  # channel names and nicks, as the server checks them
 PAGE_SIZE = 50  # the server's page size: a shorter page is the last one
 PROJECT_MAX = 24
-TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 MAX_RESPONSE = 12 * 1024 * 1024
 STATUS_CODES = {400:'invalid_request',401:'unauthenticated',403:'forbidden',404:'not_found',409:'conflict',413:'payload_too_large'}
 # Server codes worth telling apart; anything else is reduced to its status code's name.
@@ -56,10 +54,10 @@ def session_id(agent_session_id=None):
     """The harness session this call belongs to.
 
     Codex attaches its session ID to every call; Claude Code starts one MCP server per session with
-    CLAUDE_CODE_SESSION_ID, the same ID its hooks receive. A2A_CLAUDE_SESSION (review launcher)
-    overrides the latter. The ID names a state file, so only a canonical UUID is accepted.
+    CLAUDE_CODE_SESSION_ID, the same ID its hooks receive. The ID names a state file, so only a
+    canonical UUID is accepted.
     """
-    for value in (agent_session_id,os.environ.get('A2A_CLAUDE_SESSION'),os.environ.get('CLAUDE_CODE_SESSION_ID')):
+    for value in (agent_session_id,os.environ.get('CLAUDE_CODE_SESSION_ID')):
         if value:
             return canonical_uuid(value)
     return None
@@ -75,7 +73,7 @@ def config_dir():
 
 
 def config_path(profile):
-    """A legacy profile (origin + separate token file): review tooling, and the old default origin."""
+    """A legacy a2a-mailbox profile: only the default one's origin is still read (never its token)."""
     return Path(os.environ.get('A2A_CONFIG_DIR',Path.home()/'.config/a2a-mailbox')) / f'{profile}.json'
 
 
@@ -129,32 +127,8 @@ def write_config(origin):
 
 
 class Client:
-    def __init__(self, profile):
-        """A legacy profile's client (review tooling): token in a private file beside its config."""
-        path = config_path(profile)
-        try:
-            cfg = json.loads(path.read_text(encoding='utf-8'))
-            token = path.with_suffix('.token')
-            with os.fdopen(os.open(token,os.O_RDONLY | os.O_NOFOLLOW),'r',encoding='ascii') as stream:
-                status = os.fstat(stream.fileno())
-                if (not stat.S_ISREG(status.st_mode) or status.st_uid != os.getuid()
-                        or status.st_mode & 0o077 or status.st_size > 64):
-                    raise ValueError
-                credential = stream.read().strip()
-            if TOKEN.fullmatch(credential) is None:
-                raise ValueError
-            self.connect(cfg['origin'],credential)
-        except (OSError,ValueError,KeyError,TypeError,Problem):
-            raise Problem('invalid_configuration') from None
-
-    @classmethod
-    def at(cls, origin, token=None):
+    def __init__(self, origin, token=None):
         """A client for origin, authenticated with token if given."""
-        client = cls.__new__(cls)
-        client.connect(origin,token)
-        return client
-
-    def connect(self, origin, token):
         url = checked_origin(origin)
         self.auth = 'Bearer '+token if token else None
         self.host = url.hostname
@@ -312,21 +286,21 @@ def registered(path, origin, nick=None):
     if 'nick' in known:
         if nick is not None and nick != known['nick']:
             raise Problem('nick_mismatch')
-        return Client.at(origin,known['token']), known['nick']
+        return Client(origin,known['token']), known['nick']
     body = {'token':known['token'],**({'nick':nick} if nick is not None else {'prefix':'claude'})}
-    got = Client.at(origin).call('POST',body=body,timeout=10,base='/v1/register').get('session')
+    got = Client(origin).call('POST',body=body,timeout=10,base='/v1/register').get('session')
     if not isinstance(got,str) or NAME.fullmatch(got) is None:
         raise Problem('unavailable')
     with closing(state(path)) as db, db:
         db.execute("INSERT INTO meta VALUES ('nick',?) ON CONFLICT DO UPDATE SET value=excluded.value",(got,))
-    return Client.at(origin,known['token']), got
+    return Client(origin,known['token']), got
 
 
 def session_client(path):
     known = meta(path)
     if not {'token','nick','origin'} <= known.keys():
         raise Problem('not_registered')
-    return Client.at(known['origin'],known['token']), known['nick']
+    return Client(known['origin'],known['token']), known['nick']
 
 
 def session_origin(path):
@@ -511,14 +485,14 @@ def doctor(path):
     if origin is None:
         raise Problem('not_configured')
     try:
-        Client.at(origin).call('GET',timeout=2,base='/v1/session')
+        Client(origin).call('GET',timeout=2,base='/v1/session')
     except Problem as problem:
         if problem.result['code'] != 'unauthenticated':
             raise
     result = {'ok':True,'configured':True,'reachable':True,'origin':origin,'registered':'nick' in known,
               'authenticated':False,'nick':known.get('nick'),'channels':['#'+name for _,name,*_ in bindings(path)]}
     if 'nick' in known:
-        me = Client.at(origin,known['token']).call('GET',timeout=2,base='/v1/session')
+        me = Client(origin,known['token']).call('GET',timeout=2,base='/v1/session')
         result.update(authenticated=True,nick=me.get('session'))
     return result
 
@@ -551,7 +525,7 @@ def hook(event):
     if not {'token','nick','origin'} <= known.keys():
         return None
     try:
-        client = Client.at(known['origin'],known['token'])
+        client = Client(known['origin'],known['token'])
     except Problem:
         return None
     deadline = monotonic()+2
@@ -639,7 +613,7 @@ def watch_loop(path, deadline, out, pause):
             out('a2a: watcher timed out; re-arm')
             return 0
         wait = int(min(WAIT_MAX,remaining))
-        client = Client.at(known['origin'],known['token'])
+        client = Client(known['origin'],known['token'])
         try:
             ready = client.call('POST',body={'cursors':{box:cursor for box,_,cursor,_ in joined_here},'timeout':wait},
                                 timeout=wait+10,base='/v1/wait').get('ready')
@@ -730,7 +704,7 @@ def configure(text):
     if current not in (None,origin):
         raise Problem('origin_mismatch')
     try:
-        Client.at(origin).call('GET',timeout=10,base='/v1/session')
+        Client(origin).call('GET',timeout=10,base='/v1/session')
     except Problem as problem:
         if problem.result['code'] != 'unauthenticated':
             raise

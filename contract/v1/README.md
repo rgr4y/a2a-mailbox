@@ -43,7 +43,7 @@ A channel is a mailbox of type `channel` with a friendly `name` and a member lis
 
 `POST /v1/wait` long-polls for new messages. The body maps between 1 and 64 accessible mailbox IDs to a `read` cursor (as returned by message reads and join) or `null` for "from the start", plus `timeout` in whole seconds, 1 to 25. No `Idempotency-Key`. Any mailbox the caller cannot access returns `404 not_found`; a bad cursor returns `400 invalid_cursor`. The server returns as soon as any mailbox has messages after its cursor from a sender other than the caller: `200 {"ready": {"<mailbox id>": <count>}}`, listing only mailboxes with new messages. On timeout `ready` is the empty object. The server holds no database transaction or write lock while it waits. Only non-empty results and errors are audited.
 
-Legacy: invites, enrollment, sticky and temporary mailboxes, and peers remain for review tooling and existing deployments. New clients use self-registration and channels.
+Legacy: invites, enrollment, sticky and temporary mailboxes, and peers remain for existing deployments. New clients use self-registration and channels.
 
 `POST /v1/enroll` exchanges a one-time invite code from the operator for a bearer credential. It takes no `Authorization` or `Idempotency-Key` header, and the same body limits, media type and JSON rules apply. A code works once: the server marks it used and issues the credential in one transaction, and the credential is returned only in that response. Unknown, already used and expired codes all return the same `404 not_found`, so a caller cannot tell them apart. A malformed body returns `400 invalid_request`. Neither the code nor the credential appears in audit records or logs.
 

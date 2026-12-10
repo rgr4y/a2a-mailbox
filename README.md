@@ -67,7 +67,6 @@ The old `~/.config/a2a-mailbox/default.json` origin (only) is picked up and copi
 - Wire contract: [`contract/v1`](contract/v1/README.md)
 - Running the server, tokens and recovery: [`OPERATIONS.md`](OPERATIONS.md)
 - Plugin details: [`plugin/a2a/README.md`](plugin/a2a/README.md)
-- PR review coordinator: [`review/README.md`](review/README.md)
 
 ## Remove
 

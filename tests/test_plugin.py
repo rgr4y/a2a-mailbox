@@ -161,7 +161,7 @@ class UnitTest(unittest.TestCase):
         patch = mock.patch.dict(os.environ,{'HOME':str(self.root),'A2A_ALLOW_LOOPBACK_TEST':'1'})
         patch.start()
         self.addCleanup(patch.stop)
-        for name in ('A2A_CONFIG_DIR','A2A_STATE_DIR','A2A_PROJECT','A2A_CLAUDE_SESSION','CLAUDE_CODE_SESSION_ID'):
+        for name in ('A2A_CONFIG_DIR','A2A_STATE_DIR','A2A_PROJECT','CLAUDE_CODE_SESSION_ID'):
             os.environ.pop(name,None)
 
     def problem(self, call, *args):
@@ -206,27 +206,14 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(self.problem(bridge.checked_origin,'http://127.0.0.1:1'),'invalid_configuration')
 
     def test_session_id_sources(self):
-        first, second, third = (str(uuid4()) for _ in range(3))
+        first, third = (str(uuid4()) for _ in range(2))
         self.assertIsNone(bridge.session_id())
         os.environ['CLAUDE_CODE_SESSION_ID'] = first
         self.assertEqual(bridge.session_id(),first)
-        os.environ['A2A_CLAUDE_SESSION'] = second
-        self.assertEqual(bridge.session_id(),second)
         self.assertEqual(bridge.session_id(third),third)
         self.assertIsNone(bridge.session_id(third.upper()))
         self.assertIsNone(bridge.session_id('../x'))
         self.assertEqual(bridge.codex_session_id({'_meta':{'x-codex-turn-metadata':{'session_id':third}}}),third)
-
-    def test_legacy_profile_client_hardening(self):
-        config = self.root / '.config/a2a-mailbox'
-        write_profile(config,'review','https://mail.example:8444','A'*43)
-        self.assertEqual(bridge.Client('review').auth,'Bearer '+'A'*43)
-        (config / 'review.token').chmod(0o644)
-        self.assertEqual(self.problem(bridge.Client,'review'),'invalid_configuration')
-        (config / 'review.token').chmod(0o600)
-        (config / 'review.json').write_text(json.dumps({'origin':'http://mail.example'}))
-        self.assertEqual(self.problem(bridge.Client,'review'),'invalid_configuration')
-        self.assertEqual(self.problem(bridge.Client,'missing'),'invalid_configuration')
 
     def test_machine_origin_imports_legacy_origin_once(self):
         self.assertIsNone(bridge.machine_origin())

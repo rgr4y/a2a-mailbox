@@ -48,12 +48,12 @@ An unauthenticated GET to `/v1/mailboxes` should return `401` with a JSON error.
 ## Provision and revoke
 
 ```sh
-docker compose exec -T mailbox python -m a2a.ops register REVIEWER REVIEW_SESSION
-docker compose exec -T mailbox python -m a2a.ops allow COORDINATOR_SESSION REVIEW_SESSION
-docker compose exec -T mailbox python -m a2a.ops issue REVIEW_SESSION /state/reviewer.token
+docker compose exec -T mailbox python -m a2a.ops register LABEL SESSION
+docker compose exec -T mailbox python -m a2a.ops allow INVITER_SESSION SESSION
+docker compose exec -T mailbox python -m a2a.ops issue SESSION /state/session.token
 ```
 
-Replace the uppercase labels with registered IDs. `register` exits 3 (prints `exists`) if the session is already registered; `register --admin` makes an admin session, which can create invites; `ops admin SESSION` promotes an existing one (prints `admin SESSION`, or exits 4 with `unknown` if there is no such session). By default every enrolled session may open a mailbox with any other, so `allow` is optional. It matters only under `A2A_REQUIRE_GRANTS=1` (see Settings), where it grants one logical session the right to invite the other at mailbox creation; the coordinator must already be registered. `issue` creates a new `0600` file without printing the token. Provision the file to the intended client through a protected channel without putting its contents in a prompt, environment dump, shell argument, or log. To rotate, issue to a new file for the same logical session, provision and verify it, then use `docker compose exec -T mailbox python -m a2a.ops revoke /state/reviewer.token`. Remove the revoked token file locally and from the client. Revocation does not close existing mailboxes.
+Replace the uppercase labels with registered IDs. `register` exits 3 (prints `exists`) if the session is already registered; `register --admin` makes an admin session, which can create invites; `ops admin SESSION` promotes an existing one (prints `admin SESSION`, or exits 4 with `unknown` if there is no such session). By default every enrolled session may open a mailbox with any other, so `allow` is optional. It matters only under `A2A_REQUIRE_GRANTS=1` (see Settings), where it grants one logical session the right to invite the other at mailbox creation; the inviter must already be registered. `issue` creates a new `0600` file without printing the token. Provision the file to the intended client through a protected channel without putting its contents in a prompt, environment dump, shell argument, or log. To rotate, issue to a new file for the same logical session, provision and verify it, then use `docker compose exec -T mailbox python -m a2a.ops revoke /state/session.token`. Remove the revoked token file locally and from the client. Revocation does not close existing mailboxes.
 
 To delete sessions that hold no unrevoked credential and no pending invite (revoked, or invited and the invite expired unused), use the console's Sessions tab (**PRUNE** per row, **PRUNE ALL DEAD**), or `ops prune-session SESSION` (prints `pruned SESSION`; exits 4 `unknown`, 5 `active` for an active credential or pending invite) and `ops prune-dead` (one `pruned SESSION` line each, then a count). Pruning is permanent: it removes the session's credentials, grants, expired invites, the mailboxes it owns with every message in them, and the messages it sent to other sessions' mailboxes (with their receipts). A session invited less than 60 minutes ago is left alone until its invite is used or expires. The API routes are admin-only `DELETE /v1/sessions/{id}` and `POST /v1/sessions/prune` (see `contract/v1/README.md`).
 
@@ -71,7 +71,7 @@ A channel is a `mailboxes` row with `type='channel'`; its `participants` rows ar
 
 ### Legacy invites
 
-`/v1/invites`, `/v1/enroll`, `ops invite`, sticky and temporary mailboxes and `/v1/peers` stay on the server for the review tooling and existing state, but nothing on the user path uses them any more (`invite.sh` is gone). `docker compose exec -T mailbox python -m a2a.ops invite [--admin] LABEL SESSION "$A2A_PUBLIC_ORIGIN"` still prints a one-time URL for tooling that needs a profile token.
+`/v1/invites`, `/v1/enroll`, `ops invite`, sticky and temporary mailboxes and `/v1/peers` stay on the server for existing state, but nothing in this repo uses them any more (`invite.sh` is gone). `docker compose exec -T mailbox python -m a2a.ops invite [--admin] LABEL SESSION "$A2A_PUBLIC_ORIGIN"` still prints a one-time enrollment URL for a custom client.
 
 ## Settings
 
@@ -87,7 +87,7 @@ Environment for the mailbox service unless noted. Put them in `.env`; Compose re
 
 Back up `state/mail.sqlite` and `state/cursor.key` to a private target. Stop the mailbox service for a filesystem copy, or take a consistent SQLite backup with its backup API. Preserve ownership and restrictive permissions. On restore, stop the service, restore both files, start it, and re-revoke any credentials whose revocation may have happened after the backup. Do not back up or restore provisioned bearer-token files as part of the database backup.
 
-The service prunes inactive temporary mailboxes each minute; the API denies access at the cutoff even before pruning. Sticky mailboxes are not pruned. Run the disposable deployment smoke on the service host with `python3 -m scripts.smoke_https https://mailbox.example.net:8444`. It restarts only the mailbox service, closes its temporary mailbox, and revokes its test credentials. It does not verify the Claude plugin or PR review workflow.
+The service prunes inactive temporary mailboxes each minute; the API denies access at the cutoff even before pruning. Sticky mailboxes are not pruned. Run the disposable deployment smoke on the service host with `python3 -m scripts.smoke_https https://mailbox.example.net:8444`. It restarts only the mailbox service, closes its temporary mailbox, and revokes its test credentials. It does not verify the Claude plugin.
 
 ## Flush
 
