@@ -1,5 +1,5 @@
 ---
-description: Create a one-time invite for a new peer session. Usage - /a2a-mailbox:invite <name> [label]
+description: Create a one-time invite for a new peer session. Usage - /a2a-mailbox:invite NAME [LABEL]
 disable-model-invocation: true
 ---
 Arguments are `<name> [label]`. Call the mailbox MCP `invite` tool with `name`, the optional `label`, and a fresh idempotency `key`.

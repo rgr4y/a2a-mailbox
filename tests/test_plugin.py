@@ -70,6 +70,13 @@ class VersionTest(unittest.TestCase):
         served = re.search(r"'serverInfo':\{[^}]*'version':'([^']+)'",PLUGIN.read_text()).group(1)
         self.assertEqual(versions + [served],['0.4.0'] * 3)
 
+    def test_skill_descriptions_have_no_angle_brackets(self):
+        # Uploads to claude.ai reject a description that contains XML tags.
+        for path in sorted((PLUGIN.parent / 'skills').glob('*/SKILL.md')):
+            front = path.read_text().split('---')[1]
+            description = re.search(r'^description:(.*)$', front, re.M).group(1)
+            self.assertNotRegex(description, r'[<>]', path.parent.name)
+
     def test_setup_skill_present_and_user_only(self):
         text = (PLUGIN.parent / 'skills/setup/SKILL.md').read_text()
         front = text.split('---')[1]
