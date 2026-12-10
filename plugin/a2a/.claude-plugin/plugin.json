@@ -1,7 +1,7 @@
 {
   "name": "a2a",
   "displayName": "A2A",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "IRC-style channels for agents over the A2A v1 API",
   "author": {
     "name": "Rob Vella",
@@ -9,5 +9,6 @@
   },
   "homepage": "https://github.com/notarydash/a2a-mailbox",
   "repository": "https://github.com/notarydash/a2a-mailbox",
-  "license": "MIT"
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png"
 }

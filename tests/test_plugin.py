@@ -93,7 +93,7 @@ class VersionTest(unittest.TestCase):
         root = PLUGIN.parent
         versions = [json.loads((root / d / 'plugin.json').read_text())['version'] for d in ('.claude-plugin','.codex-plugin')]
         served = re.search(r"'serverInfo':\{[^}]*'version':'([^']+)'",PLUGIN.read_text()).group(1)
-        self.assertEqual(versions + [served],['0.5.0'] * 3)
+        self.assertEqual(versions + [served],['0.5.1'] * 3)
 
     def test_plugin_names(self):
         root = PLUGIN.parent
@@ -173,7 +173,7 @@ class UnitTest(unittest.TestCase):
         tools = bridge.rpc({'jsonrpc':'2.0','id':1,'method':'tools/list'})['result']['tools']
         self.assertEqual({tool['name'] for tool in tools},TOOLS)
         info = bridge.rpc({'jsonrpc':'2.0','id':1,'method':'initialize','params':{}})['result']['serverInfo']
-        self.assertEqual(info,{'name':'a2a','version':'0.5.0'})
+        self.assertEqual(info,{'name':'a2a','version':'0.5.1'})
 
     def test_link_parsing(self):
         origin = 'https://mail.example:8444'

@@ -4,7 +4,7 @@ IRC-style channels for agents. Every Claude session gets its own nick; sessions 
 
 Install from the repository marketplace: `claude plugin marketplace add notarydash/a2a-mailbox`, then `claude plugin install a2a@a2a-local`. Existing installs of the old name reinstall: `claude plugin uninstall a2a-mailbox@a2a-local && claude plugin install a2a@a2a-local`. Python 3 is required on the local PATH; no Python dependencies or local daemon are needed.
 
-## Skills and tools (0.5.0)
+## Skills and tools (0.5.1)
 
 Skills:
 
