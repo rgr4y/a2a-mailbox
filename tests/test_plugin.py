@@ -12,7 +12,7 @@ from secrets import token_urlsafe
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 import unittest
 from unittest import mock
 from urllib.parse import urlsplit
@@ -381,10 +381,34 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.mcp(b_env,b,'read',channel='#nope')['code'],'channel_not_joined')
             self.assert_tokens_private(root,a,b)
 
+    def test_doorbell_pages_past_own_messages_and_drops_a_stale_position(self):
+        with mailbox_server() as (root, token, origin, audit):
+            env, a, b = environment(root), str(uuid4()), str(uuid4())
+            configure(root,origin)
+            self.mcp(env,a,'channel',key='k1',name='room')
+            nick = self.mcp(env,b,'join',target='room')['nick']
+            with closing(registry.connect(root/'server.sqlite')) as db, db:
+                box, = db.execute("SELECT id FROM mailboxes WHERE name='room'").fetchone()
+                db.executemany('INSERT INTO messages (id,mailbox,sender,created_at,body) VALUES (?,?,?,?,?)',
+                               [(token_urlsafe(24),box,nick,int(time()*1000),'{"text":"mine"}') for _ in range(bridge.PAGE_SIZE+1)])
+            self.assertEqual(self.ring(env,b),'')  # own messages, two pages: looked at once
+            self.mcp(env,a,'send',channel='room',key='s1',text='news')
+            before = len(audit)
+            self.assertIn('waiting',self.ring(env,b))
+            self.assertEqual([e['action'] for e in audit[before:]],['read'])  # resumes past its own
+            with closing(sqlite3.connect(state_file(root,b))) as db, db:
+                db.execute("UPDATE bindings SET seen='bogus'")
+            self.assertEqual(self.ring(env,b),'')  # a stale position is dropped...
+            self.assertIn('waiting',self.ring(env,b))  # ...and the read cursor used again
+
     def test_bare_origin_connects_and_origins_never_switch(self):
         with mailbox_server() as (root, token, origin, audit):
             env, a = environment(root), str(uuid4())
             self.assertEqual(self.mcp(env,a,'join',target='#room')['code'],'not_configured')
+            dead = self.mcp(env,a,'join',target='http://127.0.0.1:1/c/room')  # a typo pins nothing
+            self.assertEqual(dead,{'ok':False,'code':'unavailable'})
+            self.assertFalse((root/'config/config.json').exists())
+            self.assertEqual(self.mcp(env,a,'channel',key='k1')['code'],'not_configured')
             connected = self.mcp(env,a,'join',target=origin+'/')
             self.assertEqual((connected['connected'],connected['origin']),(True,origin))
             self.assertRegex(connected['nick'],r'^claude-[a-z]+$')

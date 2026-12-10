@@ -298,17 +298,18 @@ def registered(path, origin, nick=None):
 
     The token is generated here and written to state before the server sees it, so a retry after a
     lost response re-sends the same token and gets the same nick back. A session stays at the origin
-    it first registered with.
+    it registered with; until it has a nick, a failed first attempt pins nothing.
     """
     with closing(state(path)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         known = dict(db.execute('SELECT key,value FROM meta'))
-        if 'token' in known:
-            if known.get('origin') != origin:
-                raise Problem('origin_mismatch')
-        else:
+        if 'nick' in known and known.get('origin') != origin:
+            raise Problem('origin_mismatch')
+        if 'token' not in known or known.get('origin') != origin:
+            # Unregistered so far: a token is never sent to a second origin; this one gets a fresh one.
             known.update(token=token_urlsafe(32),origin=origin)
-            db.executemany('INSERT INTO meta VALUES (?,?)',(('token',known['token']),('origin',origin)))
+            db.executemany('INSERT INTO meta VALUES (?,?) ON CONFLICT DO UPDATE SET value=excluded.value',
+                           (('token',known['token']),('origin',origin)))
     if 'nick' in known:
         if nick is not None and nick != known['nick']:
             raise Problem('nick_mismatch')
@@ -330,7 +331,8 @@ def session_client(path):
 
 
 def session_origin(path):
-    origin = meta(path).get('origin') or machine_origin(save=True)
+    known = meta(path)
+    origin = (known.get('origin') if 'nick' in known else None) or machine_origin(save=True)
     if origin is None:
         raise Problem('not_configured')
     return origin
@@ -367,8 +369,8 @@ def parse_target(text):
 
 
 def project_name(cwd=None):
-    """The <project> of generated channel names: A2A_PROJECT, else the working directory's name."""
-    raw = os.environ.get('A2A_PROJECT') or Path(cwd or os.getcwd()).name
+    """The <project> of generated channel names: A2A_PROJECT, else the project (or working) directory's name."""
+    raw = os.environ.get('A2A_PROJECT') or Path(cwd or os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd()).name
     raw = re.sub(r'-v[0-9]+$','',raw).lower()
     name = re.sub(r'[^a-z0-9]+','-',raw).strip('-')[:PROJECT_MAX].strip('-')
     return name or 'chan'
@@ -468,8 +470,10 @@ def invoke(name, args, agent_session_id=None):
     if name in ('leave','close'):
         client, _ = session_client(path)
         try:
-            result = client.call('POST',f'/{channel}/{name}',key=args.get('key') or token_urlsafe(16),
-                                 timeout=10,base='/v1/channels')
+            if 'key' in args:
+                result = client.call('POST',f'/{channel}/{name}',key=args['key'],timeout=10,base='/v1/channels')
+            else:
+                result = internal_key_call(client,'POST',f'/{channel}/{name}',timeout=10,base='/v1/channels')
         except Problem as problem:
             if problem.result['code'] == 'not_found':
                 unbind(path,channel)  # closed, pruned or not a member: nothing left to watch
@@ -488,6 +492,17 @@ def invoke(name, args, agent_session_id=None):
     if name == 'send':
         return client.call('POST',suffix,key=args['key'],body={k:args[k] for k in ('text','data') if k in args})
     raise Problem('invalid_arguments')
+
+
+def internal_key_call(client, *args, **kwargs):
+    """A write the tool takes no key for (join, leave: idempotent by nature). A failure is simply retried,
+    so it never reports a key the caller could not pass back."""
+    try:
+        return client.call(*args,key=token_urlsafe(16),**kwargs)
+    except Problem as problem:
+        problem.result.pop('status',None)
+        problem.result.pop('idempotency_key',None)
+        raise
 
 
 def doctor(path):
@@ -511,19 +526,14 @@ def doctor(path):
 
 def join(session, path, args):
     link_origin, name = parse_target(args['target'])
+    origin = link_origin or session_origin(path)
+    client, nick = registered(path,origin,args.get('nick'))  # origin_mismatch: never a silent switch
     if link_origin is not None:
-        registered_at = meta(path).get('origin')
-        if registered_at is not None and registered_at != link_origin:
-            raise Problem('origin_mismatch')  # never a silent switch to another server
-        write_config(link_origin)  # only when none is configured
-        origin = link_origin
-    else:
-        origin = session_origin(path)
-    client, nick = registered(path,origin,args.get('nick'))
+        write_config(link_origin)  # once the server answered, and only when none is configured
     if name is None:
         return {'ok':True,'connected':True,'nick':nick,'origin':origin}
     # Membership is a set, so the join needs no caller-chosen key: any fresh one will do.
-    result = client.call('POST',f'/{name}/join',key=token_urlsafe(16),timeout=10,base='/v1/channels')
+    result = internal_key_call(client,'POST',f'/{name}/join',timeout=10,base='/v1/channels')
     box = checked_channel(result.get('channel'))
     bind(path,box['id'],box['name'],result.get('cursor'))  # read and the watcher start after `recent`
     return {**joined(session,origin,nick,box),'notice':UNTRUSTED,'recent':result.get('recent') or []}
