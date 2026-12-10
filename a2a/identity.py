@@ -9,6 +9,8 @@ IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,128}', re.ASCII)
 AUTHORIZATION = re.compile(r'(?i:Bearer) ([A-Za-z0-9_-]{43})', re.ASCII)
 CODE = re.compile(r'[A-Za-z0-9_-]{43}', re.ASCII)
 INVITE_TTL_MINUTES = 60
+# Sessions only the operator provisions (init.sh); self-registration may never take these names.
+RESERVED = frozenset({'console'})
 
 
 class Conflict(Exception):
@@ -99,8 +101,8 @@ def self_register(db: Connection, token: str, *, nick: str | None = None, prefix
     """Find or mint the session for a client-generated token; the caller holds BEGIN IMMEDIATE.
 
     Returns (created, session). A retry with the same token finds its session again. Conflict
-    covers a taken nick, a nick that differs from the token's session, a revoked token, a digest
-    already used by an invite and generator exhaustion; none of them says which."""
+    covers a taken nick, a reserved operator name, a nick that differs from the token's session, a
+    revoked token, a digest already used by an invite and generator exhaustion; none of them says which."""
     if CODE.fullmatch(token) is None:
         raise ValueError('Invalid token')
     key = digest(token)
@@ -120,7 +122,7 @@ def self_register(db: Connection, token: str, *, nick: str | None = None, prefix
             nick = generate_name(agent, taken, rand)
         except NameTaken:
             raise Conflict() from None
-    elif taken(nick):
+    elif nick in RESERVED or taken(nick):
         raise Conflict()
     else:
         agent = 'claude'

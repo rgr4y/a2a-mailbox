@@ -175,7 +175,7 @@ def state(path, *, readonly=False, timeout=2):
     """Open a session's state: private dir and file, since the session's token lives here. The first
     write records 'since' (local ms) for the doorbell, so replies after a channel/join still ring."""
     if readonly:
-        return sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=0.1)
+        return sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=timeout)
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     os.chmod(path.parent,0o700)
     os.close(os.open(path,os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW,0o600))
@@ -191,25 +191,31 @@ def state(path, *, readonly=False, timeout=2):
     return db
 
 
-def meta(path):
-    """The session's token, nick, origin and since, or {} before there is any state."""
+def meta(path, *, strict=False):
+    """The session's token, nick, origin and since, or {} before there is any state. An unreadable
+    state reads as {} too, unless strict (the watcher), where the sqlite3.Error propagates."""
     if not path.is_file():
         return {}
     try:
-        with closing(state(path,readonly=True)) as db:
+        with closing(state(path,readonly=True,timeout=2 if strict else 0.1)) as db:
             return dict(db.execute('SELECT key,value FROM meta'))
     except sqlite3.Error:
+        if strict:
+            raise
         return {}
 
 
-def bindings(path):
-    """(mailbox, name, read cursor, doorbell position) per joined channel, oldest first."""
+def bindings(path, *, strict=False):
+    """(mailbox, name, read cursor, doorbell position) per joined channel, oldest first; strict as
+    for meta."""
     if not path.is_file():
         return []
     try:
-        with closing(state(path,readonly=True)) as db:
+        with closing(state(path,readonly=True,timeout=2 if strict else 0.1)) as db:
             return db.execute('SELECT mailbox,name,cursor,seen FROM bindings ORDER BY rowid').fetchall()
     except sqlite3.Error:
+        if strict:
+            raise
         return []
 
 
@@ -604,13 +610,18 @@ def watch(session, timeout=WATCH_TIMEOUT, *, out=print, pause=sleep):
 def watch_loop(path, deadline, out, pause):
     backoff = 1
     while True:
-        known, joined_here = meta(path), bindings(path)[:WAIT_CURSORS]
-        if not {'token','nick','origin'} <= known.keys() or not joined_here:
-            out('a2a: no channels joined')
-            return 0
         remaining = deadline-monotonic()
         if remaining < 1:
             out('a2a: watcher timed out; re-arm')
+            return 0
+        try:  # a locked or hot-journal state is transient, never "no channels joined"
+            known, joined_here = meta(path,strict=True), bindings(path,strict=True)[:WAIT_CURSORS]
+        except sqlite3.Error:
+            pause(max(0,min(backoff,deadline-monotonic())))
+            backoff = min(backoff*2,BACKOFF_MAX)
+            continue
+        if not {'token','nick','origin'} <= known.keys() or not joined_here:
+            out('a2a: no channels joined')
             return 0
         wait = int(min(WAIT_MAX,remaining))
         client = Client(known['origin'],known['token'])

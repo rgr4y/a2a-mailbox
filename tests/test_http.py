@@ -454,6 +454,10 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.register({'token':token},media='text/plain')[0],415)
         self.assertEqual(self.sessions(),['a','b','c'])
 
+    def test_register_refuses_the_console_operator_name(self):
+        self.assertEqual(self.register({'token':secrets.token_urlsafe(32),'nick':'console'}),(409,{'code':'conflict'}))
+        self.assertEqual(self.sessions(),['a','b','c'])
+
     def test_register_rerolls_a_taken_generated_nick(self):
         self.serve(rand=Picker('otter','otter','fox'))
         with closing(registry.connect(self.store.path)) as db, db:

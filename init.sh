@@ -120,8 +120,14 @@ if [ ! -f console/mailbox.token ]; then
   docker compose exec -T mailbox python -m a2a.ops register --admin console console >"$log" 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || { cat "$log" >&2; die "could not register console session"; }
   if [ "$rc" -eq 3 ]; then  # registered by an earlier run, maybe before admin existed
-    docker compose exec -T mailbox python -m a2a.ops admin console >"$log" 2>&1 \
-      || { cat "$log" >&2; die "could not make the console session an admin"; }
+    # Only a session init.sh made (agent label console); a self-registered `console` is never promoted.
+    rc=0
+    docker compose exec -T mailbox python -m a2a.ops admin --agent console console >"$log" 2>&1 || rc=$?
+    case $rc in
+      0) ;;
+      5) cat "$log" >&2; die "a session named console exists that init.sh did not create; refusing to make it an admin. Remove it, then rerun" ;;
+      *) cat "$log" >&2; die "could not make the console session an admin" ;;
+    esac
   fi
   rm -f state/console.mailbox.token
   docker compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token >"$log" 2>&1 \

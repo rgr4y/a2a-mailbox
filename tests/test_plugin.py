@@ -255,6 +255,29 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(bodies[0],('/v1/wait',{'cursors':{'box1':None},'timeout':25},35))
 
 
+    def test_watch_retries_an_unreadable_state_instead_of_quitting(self):
+        session = str(uuid4())
+        os.environ['A2A_STATE_DIR'] = str(self.root / 'state')
+        path = bridge.state_path(session)
+        with closing(bridge.state(path)) as db, db:
+            db.executemany('INSERT INTO meta VALUES (?,?)',(('token','T'*43),('nick','me'),('origin','https://mail.example')))
+        bridge.bind(path,'box1','room')
+        real, fails, pauses, lines = bridge.meta, [sqlite3.OperationalError('database is locked')]*2, [], []
+
+        def meta(path, **kw):
+            if fails:
+                raise fails.pop()
+            return real(path,**kw)
+        with mock.patch.object(bridge,'meta',meta), \
+             mock.patch.object(bridge.Client,'call',lambda *a,**k: {'ready':{'box1':1}}):
+            self.assertEqual(bridge.watch(session,1000,out=lines.append,pause=pauses.append),0)
+        self.assertEqual((pauses,lines),([1,2],['1 new in #room']))
+        self.assertEqual(bridge.meta(path.with_name('missing.sqlite'),strict=True),{})  # no state is not an error
+        with mock.patch.object(bridge,'meta',lambda *a,**k: (_ for _ in ()).throw(sqlite3.OperationalError('locked'))):
+            self.assertEqual(bridge.watch(session,1.5,out=lines.append,pause=sleep),0)
+        self.assertEqual(lines[-1],'a2a: watcher timed out; re-arm')
+
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.outputs = []

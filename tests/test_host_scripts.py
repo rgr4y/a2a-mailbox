@@ -14,7 +14,8 @@ case "$*" in
   *"a2a.console issue /console-init/operator.token"*) echo SECRET > console/operator.token; chmod 644 console/operator.token ;;
   *"a2a.ops session-exists"*) [ -z "${STUB_SESSION_GONE:-}" ] || { echo unknown >&2; exit 4; } ;;
   *"a2a.ops register"*) [ -z "${STUB_REGISTERED:-}" ] || { echo exists >&2; exit 3; } ;;
-  *"a2a.ops admin"*) for a in "$@"; do last=$a; done; echo "admin $last" ;;
+  *"a2a.ops admin"*) [ -z "${STUB_AGENT_MISMATCH:-}" ] || { echo agent_mismatch >&2; exit 5; }
+                     for a in "$@"; do last=$a; done; echo "admin $last" ;;
   *"a2a.ops issue console /state/"*) all="$*"; f=state/${all##*/}; echo SECRET > "$f"; chmod 644 "$f" ;;
 esac
 exit 0
@@ -210,9 +211,19 @@ class HostScriptTest(unittest.TestCase):
         res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_REGISTERED': '1'})
         self.assertEqual(res.returncode, 0, res.stderr)
         calls = self.calls()
-        self.assertIn('compose exec -T mailbox python -m a2a.ops admin console', calls)
-        self.assertLess(calls.index('compose exec -T mailbox python -m a2a.ops admin console'),
+        promote = 'compose exec -T mailbox python -m a2a.ops admin --agent console console'
+        self.assertIn(promote, calls)
+        self.assertLess(calls.index(promote),
                         calls.index('compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token'))
+
+    def test_init_refuses_to_promote_a_console_it_did_not_create(self):
+        res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_REGISTERED': '1', 'STUB_AGENT_MISMATCH': '1'})
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('init.sh did not create', res.stderr)
+        calls = self.calls()
+        self.assertIn('compose exec -T mailbox python -m a2a.ops admin --agent console console', calls)
+        self.assertFalse(any('a2a.ops issue console' in c for c in calls), calls)
+        self.assertFalse((self.work / 'console' / 'mailbox.token').exists())
 
 
 if __name__ == '__main__':

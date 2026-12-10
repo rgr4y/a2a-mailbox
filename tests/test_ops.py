@@ -101,6 +101,18 @@ class OpsTest(unittest.TestCase):
             with closing(registry.connect(store.path)) as db:
                 self.assertIsNone(db.execute("SELECT 1 FROM logical_sessions WHERE id='ghost'").fetchone())
 
+    def test_admin_with_agent_refuses_a_session_with_another_label(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            ops.register(store, 'claude', 'console')  # what a self-registered squatter would look like
+            self.assertEqual(self.run_ops(directory, 'admin', '--agent', 'console', 'console'),
+                             (5, '', 'agent_mismatch'))
+            with closing(registry.connect(store.path)) as db:
+                self.assertFalse(identity.is_admin(db, 'console'))
+            ops.register(store, 'console', 'real')
+            self.assertEqual(self.run_ops(directory, 'admin', '--agent', 'console', 'real'), (0, 'admin real\n', ''))
+            self.assertEqual(self.run_ops(directory, 'admin', '--agent', 'console', 'ghost'), (4, '', 'unknown'))
+
     def run_ops(self, directory, *argv):
         out, err = io.StringIO(), io.StringIO()
         code = 0

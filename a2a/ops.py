@@ -49,10 +49,17 @@ def invite(store, agent, session, origin, ttl_minutes=identity.INVITE_TTL_MINUTE
     return f"{origin.rstrip('/')}/#{code}"
 
 
-def promote(store, session):
-    """Make an existing session an admin; False if there is no such session."""
+def promote(store, session, agent=None):
+    """Make an existing session an admin: 'promoted', 'unknown', or 'agent_mismatch' when `agent` is
+    given and the session carries another label (e.g. a self-registered nick squatting the name)."""
     with closing(registry.connect(store.path)) as db, db:
-        return db.execute('UPDATE logical_sessions SET admin=1 WHERE id=?', (session,)).rowcount == 1
+        db.execute('BEGIN IMMEDIATE')
+        if (row := db.execute('SELECT agent FROM logical_sessions WHERE id=?', (session,)).fetchone()) is None:
+            return 'unknown'
+        if agent is not None and row[0] != agent:
+            return 'agent_mismatch'
+        db.execute('UPDATE logical_sessions SET admin=1 WHERE id=?', (session,))
+        return 'promoted'
 
 
 def allow(store, owner, peer):
@@ -140,6 +147,7 @@ def main():
         for field in fields:
             command.add_argument(field,type=Path if field=='file' else str)
     commands.choices['register'].add_argument('--admin',action='store_true')
+    commands.choices['admin'].add_argument('--agent',help='promote only a session with this agent label')
     commands.choices['flush'].add_argument('--yes',action='store_true',help='required: deletes every session, mailbox and message')
     command = commands.add_parser('invite')
     for field in ('agent','session','origin'):
@@ -166,9 +174,10 @@ def main():
         print(url)
         print(identity.join_command(url))
     elif cfg.action == 'admin':
-        if not promote(store,cfg.session):
-            print('unknown',file=sys.stderr)
-            sys.exit(4)
+        outcome = promote(store,cfg.session,cfg.agent)
+        if outcome != 'promoted':
+            print(outcome,file=sys.stderr)
+            sys.exit(4 if outcome == 'unknown' else 5)
         print(f'admin {cfg.session}')
     elif cfg.action == 'prune-session':
         outcome = prune_session(store,cfg.session)

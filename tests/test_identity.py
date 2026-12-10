@@ -107,6 +107,13 @@ class IdentityTest(unittest.TestCase):
             self_register(self.db, 'short')
         self.assertNotIn(token, '\n'.join(self.db.iterdump()))
 
+    def test_self_register_refuses_reserved_operator_names(self):
+        with self.assertRaises(Conflict):
+            self_register(self.db, token_urlsafe(32), nick='console')
+        self.assertIsNone(self.db.execute("SELECT 1 FROM logical_sessions WHERE id='console'").fetchone())
+        self.assertEqual(self_register(self.db, token_urlsafe(32), prefix='console', rand=Repeat('fox')),
+                         (True, 'console-fox'))
+
     def test_self_register_conflicts_when_generated_names_run_out(self):
         register(self.db, Identity('w', 'w-otter'))
         for n in range(2, 100):
