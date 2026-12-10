@@ -30,6 +30,9 @@ def timestamp(ms):
 
 
 def mailbox_json(box, *, original=False, participants=None):
+    if box.type == 'channel':
+        return {'id':box.id,'type':'channel','name':box.name,'owner':box.owner,
+                'members':participants,'created_at':timestamp(box.created_at)}
     result = {'id':box.id,'type':box.type,'owner':box.owner,'created_at':timestamp(box.created_at)}
     if box.expires_at is not None:
         expiry = box.created_at + registry.DAY_MS if original else box.expires_at
@@ -119,7 +122,7 @@ class Store:
         if action in ('list','read'):
             seq = self.position(caller, action, mailbox, after)
             if action == 'list':
-                pairs = [(box.seq,mailbox_json(box,participants=registry.participants(db,box) if box.type == 'temporary' else None)) for box in registry.list_active(db,caller,now,seq)]
+                pairs = [(box.seq,mailbox_json(box,participants=registry.participants(db,box) if box.type != 'sticky' else None)) for box in registry.list_active(db,caller,now,seq)]
             else:
                 pairs = [(n, {'id':i,'sender':s,'created_at':timestamp(t), **json.loads(b)})
                          for n,i,s,t,b in db.execute('''SELECT seq,id,sender,created_at,body FROM messages
@@ -158,7 +161,10 @@ class Store:
                                    (message,caller)).fetchone()
             result = {'message_id':message,'received_at':timestamp(received)}
         elif action == 'close':
-            db.execute('UPDATE mailboxes SET closed_at=? WHERE id=?',(now,mailbox))
+            if box.type == 'channel':
+                registry.close_mailbox_channel(db,mailbox,now)
+            else:
+                db.execute('UPDATE mailboxes SET closed_at=? WHERE id=?',(now,mailbox))
             result = {'closed_at':timestamp(now)}
         else:
             raise ValueError('unknown mailbox operation')
@@ -195,7 +201,7 @@ class Store:
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 return db.execute('''DELETE FROM mailboxes WHERE type='temporary'
-                    AND (closed_at IS NOT NULL OR expires_at<=?)''', (now,)).rowcount
+                    AND (closed_at IS NOT NULL OR expires_at<=?)''', (now,)).rowcount + registry.prune_channels(db,now)
         finally:
             db.close()
 
@@ -223,12 +229,15 @@ def delete_session(db, session):
 
     messages.sender and receipts.caller are foreign keys, so the session's messages in other
     sessions' mailboxes go too, with their receipts and the ack results that point at them.
-    Mailboxes it owns go with everything in them, other participants' messages included."""
+    Sticky and temporary mailboxes it owns go with everything in them, other participants'
+    messages included. Channels are never deleted: one it owns loses its owner, its memberships
+    go, and a channel left empty starts its 24 h prune clock at the next prune pass."""
     if not db.in_transaction:
         raise RuntimeError('session deletion requires a transaction')
     sent = 'SELECT id FROM messages WHERE sender=:s'
     for statement in (
-        "DELETE FROM mailboxes WHERE owner=:s",  # cascades messages, receipts, participants, write_results
+        "UPDATE mailboxes SET owner=NULL WHERE type='channel' AND owner=:s",
+        "DELETE FROM mailboxes WHERE owner=:s AND type<>'channel'",  # cascades messages, receipts, participants, write_results
         f"DELETE FROM write_results WHERE action='ack' AND target IN ({sent})",  # no FK on target
         "DELETE FROM write_results WHERE caller=:s",
         "DELETE FROM receipts WHERE caller=:s",
