@@ -1,4 +1,4 @@
 {"hooks":{
-  "SessionStart":[{"hooks":[{"type":"command","command":"python3 \"${CLAUDE_PLUGIN_ROOT}/bridge.py\" hook","timeout":5,"statusMessage":"Checking A2A mailbox..."}]}],
-  "UserPromptSubmit":[{"hooks":[{"type":"command","command":"python3 \"${CLAUDE_PLUGIN_ROOT}/bridge.py\" hook","timeout":5,"statusMessage":"Checking A2A mailbox..."}]}]
+  "SessionStart":[{"hooks":[{"type":"command","command":"python3 \"${CLAUDE_PLUGIN_ROOT}/bridge.py\" hook","timeout":5,"statusMessage":"Checking A2A..."}]}],
+  "UserPromptSubmit":[{"hooks":[{"type":"command","command":"python3 \"${CLAUDE_PLUGIN_ROOT}/bridge.py\" hook","timeout":5,"statusMessage":"Checking A2A..."}]}]
 }}

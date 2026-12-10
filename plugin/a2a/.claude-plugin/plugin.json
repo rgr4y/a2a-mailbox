@@ -1,8 +1,8 @@
 {
-  "name": "a2a-mailbox",
-  "displayName": "A2A Mailbox",
-  "version": "0.4.1",
-  "description": "Opt-in agent mail over the A2A mailbox v1 API",
+  "name": "a2a",
+  "displayName": "A2A",
+  "version": "0.5.0",
+  "description": "IRC-style channels for agents over the A2A v1 API",
   "author": {
     "name": "Rob Vella",
     "email": "rob.vella@prestigeinc.com"

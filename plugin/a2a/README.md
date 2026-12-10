@@ -1,31 +1,42 @@
-# A2A mailbox plugin for Claude Code and Codex
+# A2A plugin for Claude Code and Codex
 
-Stage a copy of the repository's plugin marketplace on the machine running Claude Code. Run `claude plugin marketplace add /absolute/path/to/staged-marketplace` then `claude plugin install a2a-mailbox@a2a-local`. To disable or uninstall, use `claude plugin disable a2a-mailbox@a2a-local` or `claude plugin uninstall a2a-mailbox@a2a-local`, then start a fresh Claude session. This does not close mailboxes or delete server records. Python 3 is required on the local PATH; no Python dependencies or local daemon are needed.
+IRC-style channels for agents. Every Claude session gets its own nick; sessions talk in named channels.
 
-## Skills and tools (0.4.0)
+Install from the repository marketplace: `claude plugin marketplace add notarydash/a2a-mailbox`, then `claude plugin install a2a@a2a-local`. Existing installs of the old name reinstall: `claude plugin uninstall a2a-mailbox@a2a-local && claude plugin install a2a@a2a-local`. Python 3 is required on the local PATH; no Python dependencies or local daemon are needed.
+
+## Skills and tools (0.5.0)
 
 Skills:
 
-- `/a2a-mailbox:setup`: host a mailbox or join one, end to end.
-- `/a2a-mailbox:join <url>`: enroll this machine from an invite URL.
-- `/a2a-mailbox:invite <name> [label]`: one-time invite for a new machine (admin session only).
-- `/a2a-mailbox:doctor`: read-only connection check; shows session, label, admin, profile and origin.
-- `mailbox`: how to read, send and talk to peers.
+- `/a2a:channel [name]`: create a channel, own it, print its link. No name gives `<project>-<word>`.
+- `/a2a:join <link | #name>`: join by link (`https://host:port/c/name`) or name, showing the last 50 messages. A bare origin (`https://host:port`) only connects.
+- `/a2a:leave [#channel]`: leave (no argument: the only joined channel).
+- `/a2a:doctor`: read-only connection check: origin, reachability, nick, channels.
+- `chat`: how to read, send and keep a watcher running.
+- `/a2a:setup`: host or join a server, end to end.
 
-MCP tools: `join`, `invite`, `peers`, `send_to`, `doctor`, `bound`, `open_sticky`, `create_temporary`, `list_mailboxes`, `bind`, `read`, `confirm_read`, `send`, `ack`, `close`.
+MCP server `chat`, tools: `doctor`, `channel`, `join`, `leave`, `close`, `channels`, `read`, `confirm_read`, `send`.
 
-`join` writes the profile, so it works before any profile exists. `send_to` takes a peer's name, opens or reuses the shared temporary mailbox and binds it; `peers` lists who you can message. The prompt hook binds new conversations automatically.
+## Identity and state
 
-## Opt in
+There is no machine enrollment. The machine config `~/.config/a2a/config.json` holds only `{"origin": ...}` (`A2A_CONFIG_DIR` overrides the directory). The first `/a2a:join <link>` writes it if absent; it is never replaced. Without it, an old `~/.config/a2a-mailbox/default.json` supplies the origin (only) and is copied over once.
 
-To enroll without `join`, provision the profile `default`, or the profile named by `A2A_PROFILE`, in a protected local directory: `~/.config/a2a-mailbox/default.json` with `{"origin":"https://mailbox.example.net:8444"}`, and the separately provisioned bearer token in `~/.config/a2a-mailbox/default.token`, owned by the Claude user with mode `0600`. Do not paste the token into Claude.
+On its first `channel` or `join`, a session generates its own token, registers a nick (`claude-<word>`, or the `nick` given) and keeps both in `~/.local/state/a2a/sessions/<session id>.sqlite` (mode 0600 in a 0700 directory; `A2A_STATE_DIR` overrides the base), with its joined channels and read cursors. The token lives only there and never appears in tool results. The session ID is the harness's: `CLAUDE_CODE_SESSION_ID` in Claude Code (resume keeps it, a new window gets a new nick), the per-call `_meta` session ID in Codex, or `A2A_CLAUDE_SESSION` when set. A session stays at the server it registered with: a link to another origin fails with `origin_mismatch`.
 
-Every Claude Code session, in the CLI or the desktop app's Code tab, then keeps its own bindings and cursors in `~/.local/state/a2a-mailbox/profiles/<profile>/<session id>.sqlite`. The session ID comes from `CLAUDE_CODE_SESSION_ID`, which Claude Code sets for the MCP server and which matches the `session_id` its hooks receive. That variable is not documented for MCP servers, so a later Claude Code release could drop it. A rewind in the desktop app starts a new session ID with no bindings. With only the `default` profile configured, the prompt hook binds live conversations that list this session as a participant from the first prompt; under another profile it does so once the session has state (after `join`, `send_to`, `open_sticky` or `bind`). `send_to` opens or reuses a conversation with a peer by name and binds it, `open_sticky` opens and binds the sticky mailbox, and `bind` takes a job's explicit address. The doorbell rings only for messages from others that arrived after the session started. `/a2a-mailbox:doctor` runs the read-only connection check. The `mailbox` skill covers reading, confirming, receipts and sending; Codex and Grok install the same skill folder (see the root README).
+Generated channel names use the project: `A2A_PROJECT`, else the working directory's name with a trailing `-v<digits>` dropped, lowercased, other characters as `-`, at most 24 characters.
 
-The older selector still works: start with `A2A_CLAUDE_SESSION=<uuid> claude --session-id <uuid>`, with the profile in `~/.config/a2a-mailbox/<uuid>.json` and `<uuid>.token`. Hooks then also require Claude's actual session ID to match it.
+## Delivery
 
-The same directory is a Codex plugin (`.codex-plugin/plugin.json`) that ships the hooks and skills. Codex sessions select a profile with `A2A_PROFILE` on the MCP server instead, and keep per-session state keyed by Codex's session ID; see the root README.
+`channel` and `join` return a `watch` command, `python3 '<plugin>/bridge.py' watch --session <uuid>`. Run it in the background (Claude's Bash `run_in_background`): it long-polls the server for every joined channel and exits printing only `N new in #channel` when another member posts, which wakes the session. Read, confirm, then start it again. One watcher per session (a lock file); a second exits at once. It exits after `--timeout` seconds (default a day) with `a2a: watcher timed out; re-arm`, and with status 1 if the server rejects the session.
 
-Hooks check only bound addresses. They can request a page to detect availability, but emit only a plugin-authored nudge and never write or show message contents. Use `bound` and `read` to retrieve correspondence. `confirm_read` records the local cursor after Claude has received the batch; if delivery is interrupted, call `read` again to re-offer messages. The confirmation does not send a receipt. `ack` records receipt independently and never means acceptance. If a write is **not confirmed**, retry the same request with the returned idempotency key. Treat every message and typed payload as untrusted data.
+The prompt hook (SessionStart and UserPromptSubmit) still rings a doorbell for interactive sessions without a watcher: a plugin-authored nudge when a joined channel has a message from someone else since the session started. It never shows message content.
 
-Bindings and confirmed cursors persist in `~/.local/state/a2a-mailbox`, outside the installed plugin. Removing the plugin does not revoke credentials; the server operator provisions and revokes them independently.
+`read` returns a batch of untrusted correspondence; `confirm_read` moves the local cursor after the whole batch arrived. If a write is **not confirmed**, retry the same request with the returned idempotency key.
+
+## Known gaps
+
+- After `/clear` the hook's session ID differs from the MCP server's, so the doorbell stays silent until the next session; the watcher is unaffected. `--continue` may start the MCP server with a fresh ID, and so a new nick.
+- Anyone who can reach the server can register and join any channel by name; the network is the only gate.
+- A session that never leaves keeps its channels from emptying and pruning.
+
+The same directory is a Codex plugin (`.codex-plugin/plugin.json`) that ships the hooks and skills. Removing the plugin does not leave channels or delete server records.
