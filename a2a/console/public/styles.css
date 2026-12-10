@@ -1334,6 +1334,10 @@ dialog form[method="dialog"] {
     opacity: 0.4;
   }
 
+  & .session-prune {
+    padding: 1px 8px;
+  }
+
   & input[type="text"],
   & input[type="password"],
   & input[type="search"],

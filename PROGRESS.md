@@ -222,5 +222,8 @@
   - `npm run lint` clean.
   - `python3 -m unittest discover -s tests -p 'test_console*.py'`: 74 tests, browser tests ran with playwright and passed. One failure: `ContentionTest` ("disk I/O error"). It also fails on a clean `main` checkout in this environment, so it predates this change.
   - Screenshots of every view, the drawer and the dialogs in both themes. Classic pixel-diffed against `main`: differences only in random IDs, timestamps, input focus timing and the new Theme select.
-  - Also checked compact density with effects off in timerd, and that a stale `crackware` theme falls back to timerd.
-- **Follow-up:** `[ BRACKET ]` button text and ASCII frames (login, About) are markup/JS strings, so they show in both themes. Theming them would mean touching strings the `channels` branch edits.
+  - Also checked compact density in timerd, and that a stale `crackware` theme falls back to timerd. With effects off, the `.cursor` animation is `none` (on: `timerd-pulse`, classic `cursor-blink`). The prune row and prune dialog (with a dead session seeded) and the thread head (hostile badges, participant pills) were rendered in both themes.
+  - `ContentionTest` still fails with `TMPDIR` set to a scratch dir, so the temp location is not the cause.
+- **Follow-up:**
+  - `docs/operator-console-overview.png` (in README) still shows the classic look. Regenerate it with `A2A_SAVE_OVERVIEW_PNG` after `channels` renames the view.
+  - `[ BRACKET ]` button text and ASCII frames (login, About) are markup/JS strings, so they show in both themes. Theming them would mean touching strings the `channels` branch edits.
