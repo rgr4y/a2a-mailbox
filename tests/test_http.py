@@ -3,11 +3,14 @@ from http.client import HTTPConnection
 import json
 import logging
 from pathlib import Path
+import secrets
+from socketserver import ThreadingMixIn
 import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
+from time import monotonic
 import unittest
-from wsgiref.simple_server import make_server, WSGIRequestHandler
+from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
 
 from a2a import audit, delivery, http, identity, registry
 
@@ -19,6 +22,19 @@ class Quiet(WSGIRequestHandler):
         pass
 
 
+class ThreadedServer(ThreadingMixIn, WSGIServer):
+    daemon_threads = True  # a long poll must not block the sends that would end it
+
+
+class Picker:
+    """Deterministic stand-in for the word picker: yields the given words in order."""
+    def __init__(self, *words):
+        self.words = list(words)
+
+    def choice(self, _):
+        return self.words.pop(0)
+
+
 class HttpTest(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -28,6 +44,7 @@ class HttpTest(unittest.TestCase):
         self.store = store
         self.assertTrue(hasattr(http, 'application'), 'HTTP application not implemented')
         self.audit = []
+        self.now = 1000
         self.serve(public_origin=ORIGIN)
         with closing(registry.connect(store.path)) as db, db:
             for who in ('a','b','c'):
@@ -36,7 +53,8 @@ class HttpTest(unittest.TestCase):
             self.token = {who: identity.issue(db,who) for who in ('a','b','c')}
 
     def serve(self, **options):
-        server = make_server('127.0.0.1', 0, http.application(self.store, clock=lambda: 1000, audit=self.audit.append, **options), handler_class=Quiet)
+        server = make_server('127.0.0.1', 0, http.application(self.store, clock=lambda: self.now, audit=self.audit.append, **options),
+                             server_class=ThreadedServer, handler_class=Quiet)
         thread = Thread(target=server.serve_forever)
         thread.start()
         self.server = server
@@ -55,7 +73,7 @@ class HttpTest(unittest.TestCase):
         with closing(registry.connect(self.store.path)) as db:
             return [r[0] for r in db.execute('SELECT id FROM logical_sessions ORDER BY id')]
 
-    def request(self, method, path, caller='a', *, key=None, body=None, media='application/json'):
+    def request(self, method, path, caller='a', *, key=None, body=None, media='application/json', timeout=3):
         headers = {} if caller is None else {'Authorization': 'Bearer ' + self.token[caller]}
         if key is not None:
             headers['Idempotency-Key'] = key
@@ -63,7 +81,7 @@ class HttpTest(unittest.TestCase):
             headers['Content-Type'] = media
             if not isinstance(body,bytes):
                 body = json.dumps(body).encode()
-        with closing(HTTPConnection('127.0.0.1',self.server.server_port,timeout=3)) as client:
+        with closing(HTTPConnection('127.0.0.1',self.server.server_port,timeout=timeout)) as client:
             client.request(method,'/v1'+path,body,headers)
             out = client.getresponse()
             self.assertEqual(out.getheader('Content-Type'),'application/json')
@@ -389,3 +407,189 @@ class HttpTest(unittest.TestCase):
             actions = [r[0] for r in db.execute('SELECT action FROM requests ORDER BY seq')]
         self.assertIn('flush',actions)
         self.assertIn('send',actions)  # audit history survives the flush
+
+    # ---- Self-registration, channels and wait --------------------------------------------------
+
+    def register(self, body, media='application/json'):
+        with closing(HTTPConnection('127.0.0.1',self.server.server_port,timeout=3)) as client:
+            client.request('POST','/v1/register',json.dumps(body).encode(),{'Content-Type':media})
+            out = client.getresponse()
+            self.assertEqual(out.getheader('Content-Type'),'application/json')
+            return out.status, json.loads(out.read())
+
+    def test_register_mints_a_session_for_a_client_token_and_retries_are_idempotent(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        store = audit.AuditStore(Path(temp.name)/'audit.sqlite',level='full')
+        store.install()
+        self.serve(audit_store=store,rand=Picker('otter','fox'))
+        token = secrets.token_urlsafe(32)
+        self.assertEqual(self.register({'token':token}),(201,{'session':'claude-otter'}))
+        self.token['claude-otter'] = token
+        self.assertEqual(self.request('GET','/session','claude-otter'),
+                         (200,{'session':'claude-otter','agent':'claude','admin':False}))
+        self.assertEqual(self.register({'token':token}),(200,{'session':'claude-otter'}))
+        self.assertEqual(self.register({'token':token,'nick':'claude-otter'}),(200,{'session':'claude-otter'}))
+        self.assertEqual(self.register({'token':token,'nick':'someone'}),(409,{'code':'conflict'}))
+        self.assertEqual(self.register({'token':secrets.token_urlsafe(32),'nick':'claude-otter'}),(409,{'code':'conflict'}))
+        self.assertEqual(self.register({'token':secrets.token_urlsafe(32),'nick':'a'}),(409,{'code':'conflict'}))
+        self.assertEqual(self.register({'token':secrets.token_urlsafe(32),'nick':'worker'}),(201,{'session':'worker'}))
+        self.assertEqual(self.register({'token':secrets.token_urlsafe(32),'prefix':'codex'}),(201,{'session':'codex-fox'}))
+        with closing(registry.connect(self.store.path)) as db:
+            agents = dict(db.execute("SELECT id, agent FROM logical_sessions WHERE id IN ('worker','codex-fox')"))
+        self.assertEqual(agents,{'worker':'claude','codex-fox':'codex'})
+        self.assertEqual(self.audit[0],{'actor':None,'action':'register','target':'claude-otter','outcome':'201'})
+        with closing(sqlite3.connect(store.path)) as db:
+            rows = json.dumps(db.execute('SELECT * FROM requests').fetchall())
+        self.assertNotIn(token,rows)
+        self.assertNotIn(token,json.dumps(self.audit))
+
+    def test_register_rejects_bad_input(self):
+        token = secrets.token_urlsafe(32)
+        for body in ({}, {'token':'short'}, {'token':token,'nick':'Bad'}, {'token':token,'nick':'x','prefix':'y'},
+                     {'token':token,'prefix':'p'*25}, {'token':token,'extra':1}):
+            self.assertEqual(self.register(body),(400,{'code':'invalid_request'}),body)
+        self.assertEqual(self.register({'token':token},media='text/plain')[0],415)
+        self.assertEqual(self.sessions(),['a','b','c'])
+
+    def test_register_rerolls_a_taken_generated_nick(self):
+        self.serve(rand=Picker('otter','otter','fox'))
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.register(db,identity.Identity('claude','claude-otter'))
+        self.assertEqual(self.register({'token':secrets.token_urlsafe(32)}),(201,{'session':'claude-fox'}))
+
+    def test_register_revoked_token_conflicts_and_disabled_server_forbids(self):
+        with closing(registry.connect(self.store.path)) as db, db:
+            identity.revoke(db,self.token['c'])
+        self.assertEqual(self.register({'token':self.token['c']}),(409,{'code':'conflict'}))
+        self.serve(self_register=False)
+        self.assertEqual(self.register({'token':secrets.token_urlsafe(32)}),(403,{'code':'forbidden'}))
+        self.assertEqual(self.register({'bogus':1}),(403,{'code':'forbidden'}))
+        self.assertEqual(self.sessions(),['a','b','c'])
+
+    def channel(self, name, caller='a', key='c1'):
+        status, box = self.request('POST','/channels',caller,key=key,body={'name':name})
+        self.assertEqual(status,201)
+        return box
+
+    def test_create_channel_is_idempotent_with_generated_names(self):
+        self.serve(rand=Picker('otter','fox'))
+        status, box = self.request('POST','/channels',key='k1',body={'project':'proj'})
+        self.assertEqual(status,201)
+        self.assertEqual({k:box[k] for k in ('type','name','owner','members','created_at')},
+                         {'type':'channel','name':'proj-otter','owner':'a','members':['a'],'created_at':'1970-01-01T00:00:01.000Z'})
+        self.assertEqual(self.request('POST','/channels',key='k1',body={'project':'proj'}),(201,box))
+        self.assertEqual(self.request('POST','/channels',key='k1',body={'project':'other'}),(409,{'code':'idempotency_conflict'}))
+        self.assertEqual(self.request('POST','/channels',key='k1',body={'type':'sticky'}),(400,{'code':'invalid_request'}))
+        self.assertEqual(self.request('POST','/mailboxes',key='k1',body={'type':'sticky'}),(409,{'code':'idempotency_conflict'}))
+        self.assertEqual(self.request('POST','/channels','b',key='k1',body={'name':'proj-otter'}),(409,{'code':'conflict'}))
+        self.assertEqual(self.request('POST','/channels',key='k2',body={'name':'x','project':'y'}),(400,{'code':'invalid_request'}))
+        self.assertEqual(self.request('POST','/channels',body={'name':'x'}),(400,{'code':'invalid_request'}))
+        named = self.channel('lobby',key='k3')
+        self.assertEqual(self.request('POST','/channels',key='k3',body={'name':'lobby'}),(201,named))
+        self.assertEqual(self.request('GET','/channels'),(200,{'items':[box,named]}))
+        self.assertEqual(self.request('GET','/channels','b'),(200,{'items':[]}))
+        _, boxes = self.request('GET','/mailboxes')
+        self.assertEqual(boxes['items'],[box,named])
+        self.assertIn({'actor':'a','action':'create_channel','target':box['id'],'outcome':'201'},self.audit)
+
+    def test_join_leave_close_follow_the_ownership_rules(self):
+        box = self.channel('lobby')
+        path = f'/mailboxes/{box["id"]}/messages'
+        _, sent = self.request('POST',path,key='m1',body={'text':'earlier'})
+        status, joined = self.request('POST','/channels/lobby/join','b',key='j1')
+        self.assertEqual(status,200)
+        self.assertEqual(joined['channel'],{**box,'members':['a','b']})
+        self.assertEqual(joined['recent'],[sent])
+        self.assertEqual(self.request('GET',path+'?after='+joined['cursor'],'b'),(200,{'items':[],'next_cursor':joined['cursor']}))
+        self.assertEqual(self.request('POST','/channels/lobby/join','b',key='j2'),(200,joined))
+        self.assertIn({'actor':'b','action':'join','target':box['id'],'outcome':'200'},self.audit)
+        self.assertEqual(self.request('POST','/channels/nowhere/join','b',key='j3'),(404,{'code':'not_found'}))
+        self.assertEqual(self.request('POST','/channels/lobby/join','b'),(400,{'code':'invalid_request'}))
+        self.assertEqual(self.request('POST','/channels/lobby/close','c',key='x1'),(404,{'code':'not_found'}))
+        self.assertEqual(self.request('POST','/channels/lobby/leave','c',key='x1'),(404,{'code':'not_found'}))
+        self.assertEqual(self.request('POST','/channels/lobby/close','b',key='x1'),(403,{'code':'owner_required'}))
+        # The owner leaves: nobody owns it, so nobody can close it.
+        self.assertEqual(self.request('POST','/channels/lobby/leave',key='l1'),(200,{'left':True}))
+        self.assertEqual(self.request('POST','/channels/lobby/leave',key='l1'),(404,{'code':'not_found'}))
+        self.assertEqual(self.request('GET','/channels','b')[1]['items'],[{**box,'owner':None,'members':['b']}])
+        self.assertEqual(self.request('POST','/channels/lobby/close','b',key='x2'),(403,{'code':'owner_required'}))
+        self.assertEqual(self.request('GET',path)[0],404)
+        # Emptied: the first to join afterwards owns it and can close it.
+        self.assertEqual(self.request('POST','/channels/lobby/leave','b',key='l1'),(200,{'left':True}))
+        status, joined = self.request('POST','/channels/lobby/join','c',key='j1')
+        self.assertEqual(joined['channel'],{**box,'owner':'c','members':['c']})
+        status, closed = self.request('POST','/channels/lobby/close','c',key='x1')
+        self.assertEqual((status,closed),(200,{'closed_at':'1970-01-01T00:00:01.000Z'}))
+        self.assertIn({'actor':'c','action':'close','target':box['id'],'outcome':'200'},self.audit)
+        self.assertEqual(self.request('POST','/channels/lobby/close','c',key='x1'),(404,{'code':'not_found'}))
+        self.assertEqual(self.request('POST','/channels/lobby/join','b',key='j9'),(404,{'code':'not_found'}))
+        self.assertNotEqual(self.channel('lobby',key='c2')['id'],box['id'])
+
+    def test_empty_channel_prunes_after_a_day(self):
+        box = self.channel('lobby')
+        self.assertEqual(self.request('POST','/channels/lobby/leave',key='l1'),(200,{'left':True}))
+        self.store.prune(1000 + registry.DAY_MS - 1)
+        self.now = 2000
+        self.assertEqual(self.request('POST','/channels/lobby/join','b',key='j1')[1]['channel']['owner'],'b')
+        self.assertEqual(self.request('POST','/channels/lobby/leave','b',key='l1'),(200,{'left':True}))
+        self.store.prune(2000 + registry.DAY_MS)
+        self.assertEqual(self.request('POST','/channels/lobby/join','b',key='j2'),(404,{'code':'not_found'}))
+        self.assertNotEqual(self.channel('lobby',key='c2')['id'],box['id'])
+        with closing(registry.connect(self.store.path)) as db:
+            self.assertIsNotNone(db.execute('SELECT pruned_at FROM mailboxes WHERE id=?',(box['id'],)).fetchone()[0])
+
+    def wait(self, caller, cursors, timeout, out):
+        started = monotonic()
+        out.append(self.request('POST','/wait',caller,body={'cursors':cursors,'timeout':timeout},timeout=timeout+5))
+        out.append(monotonic() - started)
+
+    def waiting(self, caller, cursors, timeout):
+        out = []
+        thread = Thread(target=self.wait,args=(caller,cursors,timeout,out))
+        thread.start()
+        self.addCleanup(thread.join)
+        return thread, out
+
+    def test_wait_returns_when_another_member_sends(self):
+        box = self.channel('lobby')
+        _, joined = self.request('POST','/channels/lobby/join','b',key='j1')
+        thread, out = self.waiting('b',{box['id']:joined['cursor']},10)
+        thread.join(0.7)
+        self.assertTrue(thread.is_alive())
+        self.request('POST',f'/mailboxes/{box["id"]}/messages',key='m1',body={'text':'hi'})
+        thread.join(5)
+        self.assertEqual(out[0],(200,{'ready':{box['id']:1}}))
+        self.assertLess(out[1],5)
+        self.assertIn({'actor':'b','action':'wait','target':None,'outcome':'200'},self.audit)
+        # Already pending at the cursor: returns at once.
+        self.assertEqual(self.request('POST','/wait','b',body={'cursors':{box['id']:None},'timeout':25}),
+                         (200,{'ready':{box['id']:1}}))
+
+    def test_wait_ignores_own_sends_holds_no_lock_and_times_out_quietly(self):
+        box = self.channel('lobby')
+        before = len(self.audit)
+        thread, out = self.waiting('a',{box['id']:None},2)
+        thread.join(0.7)
+        started = monotonic()
+        self.assertEqual(self.request('POST',f'/mailboxes/{box["id"]}/messages',key='m1',body={'text':'mine'})[0],201)
+        self.assertLess(monotonic() - started,0.5)
+        with closing(sqlite3.connect(self.store.path,timeout=0)) as db:
+            db.execute('BEGIN IMMEDIATE')  # no write lock is held across the wait
+            db.rollback()
+        self.assertTrue(thread.is_alive())
+        thread.join(5)
+        self.assertEqual(out[0],(200,{'ready':{}}))
+        self.assertGreaterEqual(out[1],2)
+        self.assertEqual([e['action'] for e in self.audit[before:]],['send'])
+
+    def test_wait_rejects_inaccessible_mailboxes_and_bad_input(self):
+        box = self.channel('lobby')
+        body = {'cursors':{box['id']:None},'timeout':1}
+        self.assertEqual(self.request('POST','/wait','c',body=body),(404,{'code':'not_found'}))
+        self.assertEqual(self.request('POST','/wait',None,body=body),(401,{'code':'unauthenticated'}))
+        self.assertEqual(self.request('POST','/wait',body={'cursors':{box['id']:'AAAA'},'timeout':1}),(400,{'code':'invalid_cursor'}))
+        for bad in ({'cursors':{},'timeout':1}, {'cursors':{box['id']:None},'timeout':0},
+                    {'cursors':{box['id']:None},'timeout':26}, {'cursors':{box['id']:None}}):
+            self.assertEqual(self.request('POST','/wait',body=bad),(400,{'code':'invalid_request'}),bad)
+        self.assertEqual(self.audit[-1],{'actor':'a','action':'wait','target':None,'outcome':'400'})

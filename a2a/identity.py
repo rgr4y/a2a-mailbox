@@ -11,6 +11,10 @@ CODE = re.compile(r'[A-Za-z0-9_-]{43}', re.ASCII)
 INVITE_TTL_MINUTES = 60
 
 
+class Conflict(Exception):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class Identity:
     agent: str
@@ -88,6 +92,41 @@ def issue(db: Connection, session: str) -> str:
     db.execute('INSERT INTO credentials (digest, session_id) VALUES (?, ?)',
                (digest(token), session))
     return token
+
+
+def self_register(db: Connection, token: str, *, nick: str | None = None, prefix: str | None = None,
+                  rand=None) -> tuple[bool, str]:
+    """Find or mint the session for a client-generated token; the caller holds BEGIN IMMEDIATE.
+
+    Returns (created, session). A retry with the same token finds its session again. Conflict
+    covers a taken nick, a nick that differs from the token's session, a revoked token, a digest
+    already used by an invite and generator exhaustion; none of them says which."""
+    if CODE.fullmatch(token) is None:
+        raise ValueError('Invalid token')
+    key = digest(token)
+    if (row := db.execute('SELECT session_id, revoked FROM credentials WHERE digest=?', (key,)).fetchone()):
+        if row[1] or (nick is not None and nick != row[0]):
+            raise Conflict()
+        return False, row[0]
+    if db.execute('SELECT 1 FROM invites WHERE digest=?', (key,)).fetchone():
+        raise Conflict()
+
+    def taken(name):
+        return db.execute('SELECT 1 FROM logical_sessions WHERE id=?', (name,)).fetchone() is not None
+    if nick is None:
+        from .registry import NameTaken, generate_name  # registry imports this module
+        agent = prefix or 'claude'
+        try:
+            nick = generate_name(agent, taken, rand)
+        except NameTaken:
+            raise Conflict() from None
+    elif taken(nick):
+        raise Conflict()
+    else:
+        agent = 'claude'
+    register(db, Identity(agent, nick))
+    db.execute('INSERT INTO credentials (digest, session_id) VALUES (?, ?)', (key, nick))
+    return True, nick
 
 
 def create_invite(db: Connection, session: str, expires_at: int) -> str:

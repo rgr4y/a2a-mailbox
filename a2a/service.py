@@ -11,7 +11,8 @@ log = logging.getLogger('a2a.cleanup')
 store = ops.load(ops.root_path())
 audit_store = audit.AuditStore(ops.root_path() / 'audit.sqlite')
 audit_store.install()
-app = http.application(store, audit_store=audit_store, public_origin=os.environ.get('A2A_PUBLIC_ORIGIN'))
+app = http.application(store, audit_store=audit_store, public_origin=os.environ.get('A2A_PUBLIC_ORIGIN'),
+                       self_register=os.environ.get('A2A_SELF_REGISTER') != '0')
 
 
 def cleanup():
