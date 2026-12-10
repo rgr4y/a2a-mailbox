@@ -12,7 +12,8 @@ DOCKER = '''#!/bin/sh
 echo "$*" >> "$STUB_LOG"
 case "$*" in
   *"a2a.console issue /console-init/operator.token"*) echo SECRET > console/operator.token; chmod 644 console/operator.token ;;
-  *"a2a.ops session-exists"*) [ -z "${STUB_SESSION_GONE:-}" ] || { echo unknown >&2; exit 4; } ;;
+  *"a2a.ops session-exists"*) [ -z "${STUB_SESSION_GONE:-}" ] || { echo unknown >&2; exit 4; }
+                              [ -z "${STUB_EXISTS_MISMATCH:-}" ] || { echo agent_mismatch >&2; exit 5; } ;;
   *"a2a.ops register"*) [ -z "${STUB_REGISTERED:-}" ] || { echo exists >&2; exit 3; } ;;
   *"a2a.ops admin"*) [ -z "${STUB_AGENT_MISMATCH:-}" ] || { echo agent_mismatch >&2; exit 5; }
                      for a in "$@"; do last=$a; done; echo "admin $last" ;;
@@ -123,7 +124,7 @@ class HostScriptTest(unittest.TestCase):
         self.assertNotEqual(token, 'KEEP\n')
         calls = self.calls()
         self.assertFalse(any('a2a.console issue' in c or 'a2a.ops issue' in c or 'a2a.ops register' in c for c in calls))
-        self.assertIn('compose exec -T mailbox python -m a2a.ops session-exists console', calls)
+        self.assertIn('compose exec -T mailbox python -m a2a.ops session-exists --agent console console', calls)
         self.assertFalse(any('a2a.ops invite' in c for c in calls))
         self.assertIn(f'  /a2a:join {ORIGIN}', res.stdout.splitlines())  # origin from .env
 
@@ -188,7 +189,7 @@ class HostScriptTest(unittest.TestCase):
         res = self.run_script('init.sh', env={'STUB_SESSION_GONE': '1'})
         self.assertEqual(res.returncode, 0, res.stderr)
         calls = self.calls()
-        exists = 'compose exec -T mailbox python -m a2a.ops session-exists console'
+        exists = 'compose exec -T mailbox python -m a2a.ops session-exists --agent console console'
         register = 'compose exec -T mailbox python -m a2a.ops register --admin console console'
         issue = 'compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token'
         self.assertIn(exists, calls)
@@ -225,6 +226,23 @@ class HostScriptTest(unittest.TestCase):
         self.assertFalse(any('a2a.ops issue console' in c for c in calls), calls)
         self.assertFalse((self.work / 'console' / 'mailbox.token').exists())
 
+
+    def test_init_refuses_a_kept_token_whose_console_it_did_not_create(self):
+        self.run_script('init.sh', 'https://mb.example:8444')
+        token = self.work / 'console' / 'mailbox.token'
+        self.log.write_text('')
+        res = self.run_script('init.sh', env={'STUB_EXISTS_MISMATCH': '1'})
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('init.sh did not create', res.stderr)
+        self.assertIn('ops revoke-session console', res.stderr)
+        self.assertNotIn('kept existing console/mailbox.token', res.stderr + res.stdout)
+        self.assertFalse(any('a2a.ops issue console' in c or 'a2a.ops register' in c for c in self.calls()), self.calls())
+        self.assertTrue(token.exists())  # left alone: once the squatter is gone, a rerun replaces it
+
+    def test_init_squatter_message_names_a_working_remedy(self):
+        res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_REGISTERED': '1', 'STUB_AGENT_MISMATCH': '1'})
+        self.assertIn('ops revoke-session console', res.stderr)
+        self.assertIn('ops prune-session console', res.stderr)
 
 if __name__ == '__main__':
     unittest.main()

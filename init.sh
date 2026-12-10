@@ -104,14 +104,20 @@ else
 fi
 
 say "[5/5] console mailbox token"
+# A session named console that init.sh did not make (a self-registered nick from before it was reserved).
+squatter() {
+  cat "$log" >&2
+  die "a session named console exists that init.sh did not create; refusing to use it. Remove it with: docker compose exec -T mailbox python -m a2a.ops revoke-session console && docker compose exec -T mailbox python -m a2a.ops prune-session console, then rerun"
+}
 if [ -f console/mailbox.token ]; then
   # The token outlives a database flush; the console session does not.
   rc=0
-  docker compose exec -T mailbox python -m a2a.ops session-exists console >"$log" 2>&1 || rc=$?
+  docker compose exec -T mailbox python -m a2a.ops session-exists --agent console console >"$log" 2>&1 || rc=$?
   case $rc in
     0) say "      kept existing console/mailbox.token" ;;
     4) say "      console session is gone (database flushed?): issuing a new console/mailbox.token"
        rm -f console/mailbox.token ;;
+    5) squatter ;;
     *) cat "$log" >&2; die "could not check the console session" ;;
   esac
 fi
@@ -125,7 +131,7 @@ if [ ! -f console/mailbox.token ]; then
     docker compose exec -T mailbox python -m a2a.ops admin --agent console console >"$log" 2>&1 || rc=$?
     case $rc in
       0) ;;
-      5) cat "$log" >&2; die "a session named console exists that init.sh did not create; refusing to make it an admin. Remove it, then rerun" ;;
+      5) squatter ;;
       *) cat "$log" >&2; die "could not make the console session an admin" ;;
     esac
   fi

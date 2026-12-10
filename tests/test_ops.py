@@ -113,6 +113,29 @@ class OpsTest(unittest.TestCase):
             self.assertEqual(self.run_ops(directory, 'admin', '--agent', 'console', 'real'), (0, 'admin real\n', ''))
             self.assertEqual(self.run_ops(directory, 'admin', '--agent', 'console', 'ghost'), (4, '', 'unknown'))
 
+    def test_session_exists_with_agent_reports_a_squatter(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            ops.register(store, 'claude', 'console')
+            self.assertEqual(self.run_ops(directory, 'session-exists', '--agent', 'console', 'console'),
+                             (5, '', 'agent_mismatch'))
+            self.assertEqual(self.run_ops(directory, 'session-exists', 'console'), (0, '', ''))
+            self.assertEqual(self.run_ops(directory, 'session-exists', '--agent', 'console', 'ghost'), (4, '', 'unknown'))
+            ops.register(store, 'console', 'real')
+            self.assertEqual(self.run_ops(directory, 'session-exists', '--agent', 'console', 'real'), (0, '', ''))
+
+    def test_revoke_session_lets_an_active_squatter_be_pruned(self):
+        with TemporaryDirectory() as directory:
+            store = ops.bootstrap(Path(directory))
+            ops.register(store, 'claude', 'console')
+            with closing(registry.connect(store.path)) as db, db:
+                identity.issue(db, 'console')
+                identity.issue(db, 'console')
+            self.assertEqual(self.run_ops(directory, 'prune-session', 'console'), (5, '', 'active'))
+            self.assertEqual(self.run_ops(directory, 'revoke-session', 'console'), (0, 'revoked console 2\n', ''))
+            self.assertEqual(self.run_ops(directory, 'revoke-session', 'ghost'), (4, '', 'unknown'))
+            self.assertEqual(self.run_ops(directory, 'prune-session', 'console'), (0, 'pruned console\n', ''))
+
     def run_ops(self, directory, *argv):
         out, err = io.StringIO(), io.StringIO()
         code = 0
