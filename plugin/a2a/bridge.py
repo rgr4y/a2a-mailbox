@@ -22,7 +22,6 @@ from uuid import UUID
 
 ID = re.compile(r'[A-Za-z0-9_-]{1,128}')
 NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,47}')  # channel names and nicks, as the server checks them
-PROFILE = re.compile(r'[A-Za-z0-9_-]{1,64}')
 PAGE_SIZE = 50  # the server's page size: a shorter page is the last one
 PROJECT_MAX = 24
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
@@ -718,72 +717,27 @@ def rpc(req):
     return response
 
 
-def enroll_url(invite, profile=None):
-    """Legacy: redeem a one-time invite URL (<origin>/#<code>) into a profile; the token is never returned.
+def configure(text):
+    """install.sh --join: save the machine origin from a link or bare origin, once the server answers.
 
-    Kept only for install.sh until it switches to the origin-only machine config.
+    The origin must answer an unauthenticated session check with 401, as every A2A server does. An origin
+    already configured is never replaced: a different one is `origin_mismatch`.
     """
-    origin, _, code = invite.strip().partition('#')
+    if not isinstance(text,str) or '://' not in text:
+        raise Problem('invalid_link')
+    origin, _ = parse_target(text)
+    current = machine_origin(save=True)
+    if current not in (None,origin):
+        raise Problem('origin_mismatch')
     try:
-        url = checked_origin(origin)
-    except Problem:
-        raise Problem('invalid_invite') from None
-    profile = profile or os.environ.get('A2A_PROFILE','default')
-    if TOKEN.fullmatch(code) is None or PROFILE.fullmatch(profile) is None:
-        raise Problem('invalid_invite')
-    path = config_path(profile)
-    token = path.with_suffix('.token')
-    if os.path.lexists(token):
-        raise Problem('profile_exists')
-    try:
-        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-        fd = os.open(token,os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,0o600)
-    except FileExistsError:
-        raise Problem('profile_exists') from None
-    except OSError:
-        raise Problem('local_error') from None
-    # The claim is ours: any failure before the token is fully written releases it for a retry.
-    done = False
-    try:
-        credential = redeem(url,code)
-        try:
-            temp = path.with_name(path.name+'.tmp')
-            with open(os.open(temp,os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW,0o600),'w',encoding='utf-8') as stream:
-                stream.write(json.dumps({'origin':f'{url.scheme}://{url.netloc}'}))
-            os.replace(temp,path)
-            os.write(fd,credential.encode('ascii'))
-            os.fsync(fd)
-        except OSError:
-            raise Problem('local_error') from None
-        done = True
-    finally:
-        os.close(fd)
-        if not done:
-            token.unlink(missing_ok=True)
-    return {'ok':True,'profile':profile}
-
-
-def redeem(url, code):
-    transport = HTTPSConnection if url.scheme == 'https' else HTTPConnection
-    try:
-        with closing(transport(url.hostname,url.port,timeout=10)) as connection:
-            connection.request('POST','/v1/enroll',body=json.dumps({'code':code}).encode('ascii'),
-                               headers={'Content-Type':'application/json','Accept':'application/json'})
-            with closing(connection.getresponse()) as response:
-                status = response.status
-                if status == 404:
-                    raise Problem('not_found')
-                if 300 <= status < 400 or status >= 500:
-                    raise Problem('unavailable')
-                if status != 200:
-                    raise Problem(STATUS_CODES.get(status,'rejected'))
-                data = json.loads(response.read(4097))
-        credential = data['token'] if isinstance(data,dict) else None
-        if not isinstance(credential,str) or TOKEN.fullmatch(credential) is None:
-            raise ValueError
-    except (OSError,HTTPException,ValueError,KeyError):
-        raise Problem('unavailable') from None
-    return credential
+        Client.at(origin).call('GET',timeout=10,base='/v1/session')
+    except Problem as problem:
+        if problem.result['code'] != 'unauthenticated':
+            raise
+    else:
+        raise Problem('unavailable')  # an answer without a token: not an A2A server
+    write_config(origin)
+    return {'ok':True,'origin':origin}
 
 
 def watch_main(argv):
@@ -820,19 +774,17 @@ def main():
                 continue
     elif sys.argv[1:2] == ['watch']:
         raise SystemExit(watch_main(sys.argv[2:]))
-    elif sys.argv[1:] == ['enroll']:
+    elif sys.argv[1:] == ['configure']:
         try:
-            result = enroll_url(sys.stdin.read(4096))
+            result = configure(sys.stdin.read(4096).strip())
         except Problem as problem:
-            result = {'ok':False,'code':problem.result['code']}
+            result = problem.result
         except OSError:
             result = {'ok':False,'code':'local_error'}
-        except ValueError:
-            result = {'ok':False,'code':'invalid_invite'}
         print(json.dumps(result))
         raise SystemExit(0 if result['ok'] else 1)
     else:
-        raise SystemExit('expected hook, mcp, watch or enroll')
+        raise SystemExit('expected hook, mcp, watch or configure')
 
 
 if __name__ == '__main__':

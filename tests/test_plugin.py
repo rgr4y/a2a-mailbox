@@ -145,8 +145,10 @@ class VersionTest(unittest.TestCase):
         front = text.split('---')[1]
         self.assertIn('disable-model-invocation: true', front)
         self.assertIn('description:', front)
-        for word in ('init.sh', 'join', 'tailscale serve', 'doctor', 'invite'):
+        for word in ('init.sh', 'join', 'tailscale serve', 'doctor', '/a2a:join', '/a2a:channel'):
             self.assertIn(word, text)
+        for word in ('invite', 'admin-session', 'a2a-mailbox:', 'profile_exists'):
+            self.assertNotIn(word, text)
         self.assertNotIn('http://localhost', text)
         self.assertIn('--ff-only', text)
 
@@ -418,6 +420,28 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.mcp(env,str(uuid4()),'join',target=elsewhere)['code'],'unavailable')
             self.assertEqual(json.loads((root/'config/config.json').read_text()),{'origin':origin})  # never replaced
             self.assertEqual(self.mcp(env,a,'join',target='https://bad/c/Room')['code'],'invalid_link')
+
+    def configure_cli(self, env, text):
+        done = subprocess.run([sys.executable,str(PLUGIN),'configure'],input=text,capture_output=True,text=True,env=env)
+        self.outputs.append(done.stdout+done.stderr)
+        return done.returncode, json.loads(done.stdout)
+
+    def test_configure_saves_origin_only_once_the_server_answers(self):
+        with mailbox_server() as (root, token, origin, audit):
+            env, path = environment(root), root/'config/config.json'
+            for bad, code in (('#room','invalid_link'),('room','invalid_link'),('http://127.0.0.2:1','invalid_link'),
+                              (origin.replace('://','://u@'),'invalid_link'),(origin+'/x/room','invalid_link'),
+                              ('http://127.0.0.1:1','unavailable')):
+                self.assertEqual(self.configure_cli(env,bad),(1,{'ok':False,'code':code}),bad)
+            self.assertFalse(path.exists())
+            self.assertEqual(self.configure_cli(env,f'{origin}/c/room\n'),(0,{'ok':True,'origin':origin}))
+            self.assertEqual(json.loads(path.read_text()),{'origin':origin})
+            self.assertEqual((path.stat().st_mode & 0o777,path.parent.stat().st_mode & 0o777),(0o600,0o700))
+            self.assertEqual(self.configure_cli(env,origin+'/'),(0,{'ok':True,'origin':origin}))  # rerun: same origin
+            self.assertEqual(self.configure_cli(env,'https://other.example'),(1,{'ok':False,'code':'origin_mismatch'}))
+            self.assertEqual(json.loads(path.read_text()),{'origin':origin})
+            self.assertFalse((root/'state').exists())  # no registration, no session state
+            self.assertEqual({entry.get('action') for entry in audit} & {'register'},set())
 
     def test_leave_close_and_owner_rules(self):
         with mailbox_server() as (root, token, origin, audit):
