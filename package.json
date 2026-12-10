@@ -8,6 +8,7 @@
     "node": ">=26"
   },
   "scripts": {
+    "build:zip": "python3 scripts/build_plugin_zip.py",
     "lint": "eslint --no-error-on-unmatched-pattern a2a/console/public eslint.config.js",
     "lint:fix": "eslint --fix --no-error-on-unmatched-pattern a2a/console/public eslint.config.js",
     "start": "gunicorn --bind 127.0.0.1:8092 --workers 1 --threads 4 --timeout 15 a2a.console.app:app",

@@ -70,6 +70,22 @@ class VersionTest(unittest.TestCase):
         served = re.search(r"'serverInfo':\{[^}]*'version':'([^']+)'",PLUGIN.read_text()).group(1)
         self.assertEqual(versions + [served],['0.4.1'] * 3)
 
+    def test_plugin_zip_is_current(self):
+        # plugin/a2a-mailbox.zip must match the plugin folder; rebuild with `npm run build:zip`.
+        import zipfile
+        spec = importlib.util.spec_from_file_location(
+            'build_plugin_zip', PLUGIN.parents[2] / 'scripts' / 'build_plugin_zip.py')
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        expected = {f'a2a-mailbox/{rel.as_posix()}': (build.PLUGIN / rel).read_bytes()
+                    for rel in build.plugin_files()}
+        self.assertTrue(build.OUTPUT.is_file(), 'plugin zip missing; run npm run build:zip')
+        with zipfile.ZipFile(build.OUTPUT) as archive:
+            actual = {name: archive.read(name) for name in archive.namelist()}
+        self.assertEqual(sorted(actual), sorted(expected), 'plugin zip is stale; run npm run build:zip')
+        for name, data in expected.items():
+            self.assertEqual(actual[name], data, f'{name} is stale in the zip; run npm run build:zip')
+
     def test_skill_descriptions_have_no_angle_brackets(self):
         # Uploads to claude.ai reject a description that contains XML tags.
         for path in sorted((PLUGIN.parent / 'skills').glob('*/SKILL.md')):
