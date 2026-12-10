@@ -65,6 +65,10 @@ MAILBOXES = '''CREATE TABLE {table} (
         OR (type = 'temporary' AND owner IS NOT NULL AND expires_at IS NOT NULL AND name IS NULL)
         OR (type = 'channel' AND expires_at IS NULL AND name IS NOT NULL))
 )'''
+INDEXES = '''CREATE UNIQUE INDEX IF NOT EXISTS one_sticky_per_session
+    ON mailboxes (owner) WHERE type = 'sticky';
+CREATE UNIQUE INDEX IF NOT EXISTS live_channel_name
+    ON mailboxes (name) WHERE type = 'channel' AND closed_at IS NULL AND pruned_at IS NULL'''
 LEGACY_COLUMNS = 'seq, id, type, owner, created_at, expires_at, closed_at'
 
 
@@ -82,14 +86,7 @@ def install(db: Connection) -> None:
     ''')
     if not migrated(db):
         migrate(db)
-    db.executescript('''
-        BEGIN;
-        CREATE UNIQUE INDEX IF NOT EXISTS one_sticky_per_session
-            ON mailboxes (owner) WHERE type = 'sticky';
-        CREATE UNIQUE INDEX IF NOT EXISTS live_channel_name
-            ON mailboxes (name) WHERE type = 'channel' AND closed_at IS NULL AND pruned_at IS NULL;
-        COMMIT;
-    ''')
+    db.executescript(f'BEGIN; {INDEXES}; COMMIT;')
 
 
 def migrated(db: Connection) -> bool:
@@ -118,6 +115,8 @@ def migrate(db: Connection) -> None:
                 db.execute(f'INSERT INTO mailboxes_new ({LEGACY_COLUMNS}) SELECT {LEGACY_COLUMNS} FROM mailboxes')
                 db.execute('DROP TABLE mailboxes')
                 db.execute('ALTER TABLE mailboxes_new RENAME TO mailboxes')
+                for statement in INDEXES.split(';'):
+                    db.execute(statement)
                 db.execute("DELETE FROM sqlite_sequence WHERE name='mailboxes'")
                 if row is not None:
                     db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('mailboxes', ?)", row)

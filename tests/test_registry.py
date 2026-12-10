@@ -220,8 +220,6 @@ LEGACY_SCHEMA = '''
         PRIMARY KEY(mailbox,caller,action,target,key)
     );
 '''
-TABLES = ('logical_sessions', 'credentials', 'mailboxes', 'participants', 'messages', 'receipts',
-          'create_keys', 'write_results')
 
 
 class MigrationTest(unittest.TestCase):
@@ -266,7 +264,8 @@ class MigrationTest(unittest.TestCase):
     def snapshot(self):
         db = connect(self.path)
         try:
-            return ({t: db.execute(f'SELECT * FROM {t} ORDER BY 1, 2').fetchall() for t in TABLES},
+            tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")]
+            return ({t: db.execute(f'SELECT * FROM {t} ORDER BY 1, 2').fetchall() for t in tables},
                     db.execute("SELECT seq FROM sqlite_sequence WHERE name='mailboxes'").fetchone())
         finally:
             db.close()
@@ -336,6 +335,23 @@ class MigrationTest(unittest.TestCase):
             self.assertIn("'channel'", db.execute("SELECT sql FROM sqlite_master WHERE name='mailboxes'").fetchone()[0])
         db.close()
 
+    def test_broken_foreign_key_rolls_back(self):
+        self.populate()
+        db = connect(self.path)
+        db.execute('PRAGMA foreign_keys = OFF')
+        with db:
+            db.execute("INSERT INTO participants VALUES ('missing','a')")
+        db.close()
+        before = self.snapshot()
+        with self.assertRaises(RuntimeError):
+            self.store.install()
+        self.assertNotIn("'channel'", self.schema())
+        self.assertEqual(self.snapshot(), before)
+        with connect(self.path) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='mailboxes_new'").fetchone())
+            self.assertIsNotNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='one_sticky_per_session'").fetchone())
+        db.close()
+
     def test_migration_refuses_an_open_transaction(self):
         from a2a.registry import migrate
         db = connect(self.path)
@@ -343,6 +359,16 @@ class MigrationTest(unittest.TestCase):
         db.execute('BEGIN')
         with self.assertRaises(RuntimeError):
             migrate(db)
+
+
+class WordsTest(unittest.TestCase):
+    def test_words(self):
+        import re
+        from a2a.words import WORDS, pick
+        self.assertGreaterEqual(len(WORDS), 190)
+        self.assertEqual(len(set(WORDS)), len(WORDS))
+        self.assertTrue(all(re.fullmatch('[a-z]{3,8}', w) for w in WORDS))
+        self.assertIn(pick(), WORDS)
 
 
 class ChannelRegistryTest(unittest.TestCase):
