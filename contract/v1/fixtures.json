@@ -673,6 +673,10 @@
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     ],
     [
+      "Name",
+      "otter\n"
+    ],
+    [
       "Register",
       {}
     ],
@@ -714,6 +718,13 @@
       {
         "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxx",
         "prefix": "ppppppppppppppppppppppppp"
+      }
+    ],
+    [
+      "Register",
+      {
+        "token": "example_not_a_token_xxxxxxxxxxxxxxxxxxxxxxx",
+        "prefix": "claude\n"
       }
     ],
     [

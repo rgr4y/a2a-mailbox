@@ -452,7 +452,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 48,
-      "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+      "pattern": "^[a-z0-9][a-z0-9-]{0,47}$(?![\\s\\S])"
     },
     "Register": {
       "type": "object",
