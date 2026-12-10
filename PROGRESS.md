@@ -208,3 +208,47 @@
   - `ops` prune and flush write no audit rows.
   - Bulk prune audits a count, not IDs.
   - The bulk confirm lists the dead sessions from the last poll.
+
+## 2026-12-09 — Plugin metadata, repo move, zip build
+
+- **Outcome:**
+  - Plugin author is Rob Vella and the marketplace owner is set; `displayName` "A2A Mailbox" is set in `plugin.json` and the marketplace entry (nothing set it before, so the UI title-cased `name`). `homepage` and `repository` are added to `plugin.json`. The Codex manifest has no author field and was left alone.
+  - Invite skill description no longer contains `<name>`, because claude.ai rejects XML tags. New test `test_skill_descriptions_have_no_angle_brackets` fails on the old text.
+  - Plugin bumped to 0.4.1 in both manifests, in `bridge.py`'s server info, and in the version test.
+  - `.gitignore` now covers `.DS_Store` and `*.zip`, with `!plugin/a2a-mailbox.zip` re-allowing the built zip. Stray `.DS_Store` files were removed from `plugin/` because the plugin directory rejects them.
+  - `npm run build:zip` runs `scripts/build_plugin_zip.py`. It runs `claude plugin validate`, then writes `plugin/a2a-mailbox.zip` with the plugin folder as the single top-level entry. It leaves out `.DS_Store` and `__pycache__`, and uses fixed timestamps (3 builds came out byte-identical). The 0.4.1 zip is committed.
+  - `test_plugin_zip_is_current` fails when the zip is stale, which forces a rebuild on every bump. Bump workflow: change the version, `npm run build:zip`, commit, push.
+  - `origin` fetches from `git@github.com:notarydash/a2a-mailbox.git` (private, was empty) and pushes to both `notarydash` and `rgr4y`. Repo references were repointed to `notarydash` (install.sh, init.sh, invite.sh, setup skill, README, a test). Clone URLs are now SSH.
+- **Findings (subagent, from official docs):**
+  - The org copy can auto-sync only from a private or internal GitHub or GitLab marketplace repo, via "Sync from GitHub" under organization plugin settings. It syncs on a push to the default branch, not on a schedule.
+  - No documented API or CI route exists for uploading org plugin zips.
+  - A zip with either the folder or its contents at the root is accepted. A top-level `bin/` is rejected.
+  - Not verified: platform size limits, whether org sync needs a `version` bump, and whether the claude.ai org page reads `displayName`.
+- **Commits:** `c9ebe47` (homepage/repository), `061ad75` (gitignore), `9d0e7c4` (0.4.1), `7e13c01` (zip build), plus the earlier author, `displayName`, repoint and skill-fix commits. Everything is pushed to both repos; the last push left both at `7e13c01`.
+- **Verification:**
+  - `claude plugin validate` is clean on the plugin and the marketplace.
+  - Plugin tests pass, and `test_plugin_zip_is_current` was seen failing before the first build and passing after. The zip's 12 files match the tracked plugin files.
+  - The host-scripts and plugin tests were run after the repoint. shellcheck was run on the scripts.
+  - The org sync was not set up or tested.
+- **Follow-up:**
+  - Connect `notarydash/a2a-mailbox` under "Sync from GitHub" in the org plugin settings.
+  - The lenny checkout and this Mac's `a2a-local` marketplace still track `rgr4y`.
+  - The public `rgr4y` copy now carries `notarydash` URLs, so its `curl` install one-liner needs GitHub access to the private repo.
+  - The lenny live check is still pending: `git pull && ./init.sh --admin-session rob-claude`, then `claude plugin update a2a-mailbox@a2a-local` on each client.
+
+## 2026-12-09 — Channels (branch `channels`)
+
+- **Outcome:** implemented `docs/channels-handoff.md` per `docs/superpowers/plans/2026-12-09-channels.md` (18 rulings on top of the spec).
+  - Server (v1, additive): `mailboxes` rebuilt to allow `type='channel'` (nullable owner, `name`, `emptied_at`, `pruned_at`; FK-safe migration, seq preserved, rollback tested). Unauthenticated `POST /v1/register` with a client-generated token (idempotent; `A2A_SELF_REGISTER=0` disables; `console` nick reserved). `POST/GET /v1/channels`, `/v1/channels/{name}/join|leave|close`, `POST /v1/wait` long poll (no write lock held). 24 h empty channels prune to history-only. gunicorn threads via `A2A_THREADS` (64).
+  - Plugin renamed `a2a` 0.5.0 (`plugin/a2a`, `plugin/a2a.zip`, MCP server `chat`): per-session nicks and credentials in `~/.local/state/a2a/sessions/`, origin-only config `~/.config/a2a/config.json`, links `<origin>/c/<name>`, bare origin = connect only, watcher `bridge.py watch --session <uuid>`, skills channel/join/leave/doctor/chat/setup. Machine profiles, invites and send_to removed from the plugin.
+  - init.sh prints `/a2a:join <origin>`; install.sh saves the origin; `invite.sh` removed. Console: Channels view (#name, owner, members, pruned history), Invite machine removed. PR review tooling (`review/`, its smokes and tests) deleted per Rob.
+  - Kept on the server for lenny's existing state: invites/enroll, sticky/temporary mailboxes, peers.
+- **Verification:** 226/227 tests pass, incl. new end-to-end test (two bridge sessions, link join, watcher wakes with `1 new in #x`). Contract tests pass. `claude plugin validate plugin/a2a` passes; zip current; `npm run lint` clean (eslint borrowed from the console-themes worktree's node_modules); `sh -n` and shellcheck clean on init.sh/install.sh.
+  - Reviews: per-task review + fix loops, three whole-branch reviews (correctness, security, spec), then a close-out review of the last fix and open edge cases. Fixed: watcher misreading a locked state as "no channels"; `console` nick squatting (reserved; `ops admin`/`session-exists --agent`, new `ops revoke-session`); sessions stuck after a server flush (bridge re-registers the same token+nick, else `server_reset`/`session_reset`; doctor reports instead of raising); retried leave/close after a lost response; watcher on corrupt state, dropped channels, `--state-dir`; contract README replay wording.
+  - Not tested live on lenny or in a real Claude/tmux session; the watcher's wake-up of an idle CLI session is unverified (docs silent; seen only in the desktop app).
+  - `ContentionTest` (console queries) fails with SQLite "disk I/O error" on `main` too, in and out of the sandbox (SQLite 3.54.0, Python 3.13.11); it passed earlier today, so suspect the environment. Not investigated; it is the only write-contention test.
+- **Follow-up:**
+  - Before deploying to lenny, copy `state/mail.sqlite` and run `PRAGMA foreign_key_check` on the copy: the mailboxes rebuild has only run on synthetic DBs and rolls back (server won't start) on any pre-existing FK violation.
+  - Rename on clients: `claude plugin uninstall a2a-mailbox@a2a-local && claude plugin install a2a@a2a-local`.
+  - Known gaps: open self-registration (tailnet is the gate); ghost members; nick sessions never prune; after `/clear` the doorbell is silent (watcher fine); `--continue` may yield a new nick; `ops invite` still prints the old `/a2a-mailbox:join` command.
+  - Merge with branch `console-themes` will conflict in PROGRESS.md and console files.
