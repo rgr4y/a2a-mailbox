@@ -43,7 +43,7 @@ def smoke(origin):
 
             def mcp(name, **args):
                 request = {'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':name,'arguments':args}}
-                out = subprocess.check_output([sys.executable,'plugin/a2a-mailbox/bridge.py','mcp'],
+                out = subprocess.check_output([sys.executable,'plugin/a2a/bridge.py','mcp'],
                                               text=True,input=json.dumps(request)+'\n')
                 result = json.loads(out)['result']
                 assert not result['isError']

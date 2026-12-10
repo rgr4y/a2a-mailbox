@@ -43,7 +43,7 @@ class InstallTest(unittest.TestCase):
     def run_install(self, url, path=None, **extra):
         env = {'PATH':path or f'{self.bin}:{os.environ["PATH"]}','HOME':str(self.home),
                'CLAUDE_CONFIG_DIR':str(self.home/'claude'),'A2A_CONFIG_DIR':str(self.home/'config'),
-               'A2A_ALLOW_LOOPBACK_TEST':'1','STUB_PLUGIN':str(REPO/'plugin/a2a-mailbox'),**extra}
+               'A2A_ALLOW_LOOPBACK_TEST':'1','STUB_PLUGIN':str(REPO/'plugin/a2a'),**extra}
         return subprocess.run(['sh',str(REPO/'install.sh'),'--join',url],capture_output=True,text=True,env=env)
 
     def test_install_join_end_to_end(self):

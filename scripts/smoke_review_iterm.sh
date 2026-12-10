@@ -26,7 +26,7 @@ cleanup() {
 }
 trap cleanup EXIT
 export A2A_CONFIG_DIR="$work" A2A_STATE_DIR="$work/cursors"
-export A2A_PLUGIN_DIR="$stage/plugin/a2a-mailbox" CLAUDE_BIN="${CLAUDE_BIN:-/opt/homebrew/bin/claude}"
+export A2A_PLUGIN_DIR="$stage/plugin/a2a" CLAUDE_BIN="${CLAUDE_BIN:-/opt/homebrew/bin/claude}"
 git init -q "$work/repo"
 printf 'The sample application displays a welcome message.\n' > "$work/repo/README.md"
 git -C "$work/repo" add README.md

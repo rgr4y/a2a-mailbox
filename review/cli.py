@@ -8,7 +8,7 @@ from uuid import UUID
 
 from .coordinator import MailboxGone, Review
 
-bridge = import_module('plugin.a2a-mailbox.bridge')
+bridge = import_module('plugin.a2a.bridge')
 
 
 class MailboxApi:
