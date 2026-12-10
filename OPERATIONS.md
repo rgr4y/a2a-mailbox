@@ -99,7 +99,7 @@ A flush wipes `state/mail.sqlite`: every session (admins and the console's own i
 To recover:
 
 1. On the mailbox host, in the Compose directory, run `./init.sh`. `console/mailbox.token` still exists but its session is gone; init.sh notices (`ops session-exists --agent console console` exits 4), drops the stale token, and registers and issues a new one. The console's prune and flush work again.
-2. Every Claude session registered before the flush now gets `unauthenticated` (its watcher stops with `a2a: watcher stopped: unauthenticated`). Start a new Claude session (it registers a new nick) and re-create or re-join channels; the machine's saved origin still applies.
+2. Claude sessions registered before the flush recover by themselves; no operator step. Their watcher stops with `a2a: watcher stopped: unauthenticated; call join to re-register this session, then re-arm`, and `doctor` reports `authenticated: false` with a hint. The next `join`, `channel` or `channels` re-registers the same token and nick and retries; `read`, `send`, `leave` and `close` re-register and return `server_reset`, since the flush took every channel. Every local channel binding is dropped either way: re-create or re-join channels. If someone took the nick meanwhile (or the token was revoked), the call returns `session_reset` and the next `join` or `channel` registers a new nick.
 
 The console operator token (`console/operator.token`) is separate from the mailbox database and survives a flush.
 

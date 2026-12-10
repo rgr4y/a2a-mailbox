@@ -278,6 +278,16 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(lines[-1],'a2a: watcher timed out; re-arm')
 
 
+    def test_watch_stops_on_a_state_that_is_not_a_database(self):
+        session = str(uuid4())
+        os.environ['A2A_STATE_DIR'] = str(self.root / 'state')
+        path = bridge.state_path(session)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'x'*200)
+        lines, pauses = [], []
+        self.assertEqual(bridge.watch(session,3,out=lines.append,pause=pauses.append),1)
+        self.assertEqual((lines,pauses),(['a2a: watcher stopped: state unreadable'],[]))
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.outputs = []
@@ -321,7 +331,7 @@ class ServerTest(unittest.TestCase):
             self.assertRegex(made['channel'],r'^#demo-[a-z]+$')
             self.assertRegex(made['nick'],r'^claude-[a-z]+$')
             self.assertEqual(made['link'],f'{origin}/c/{made["channel"][1:]}')
-            self.assertEqual(made['watch'],f"python3 '{PLUGIN.resolve()}' watch --session {a}")
+            self.assertEqual(made['watch'],f"python3 '{PLUGIN.resolve()}' watch --session {a} --state-dir '{root/'state'}'")
             self.assertEqual((made['owner'],made['members']),(made['nick'],[made['nick']]))
             self.assertEqual(self.mcp(env,a,'channel',key='k1'),made)  # same key, same channel
             self.assertEqual(state_file(root,a).stat().st_mode & 0o777,0o600)
@@ -527,7 +537,7 @@ class ServerTest(unittest.TestCase):
             with closing(registry.connect(root/'server.sqlite')) as db, db:
                 identity.revoke(db,session_token(root,a))
             done = self.watcher(env,a,'--timeout','30',timeout=10)
-            self.assertEqual((done.returncode,done.stdout),(1,'a2a: watcher stopped: unauthenticated\n'))
+            self.assertEqual((done.returncode,done.stdout),(1,bridge.WATCH_UNAUTHENTICATED+'\n'))
             self.assertNotEqual(self.watcher(env,'not-a-uuid').returncode,0)
             self.assert_tokens_private(root,a)
 
@@ -541,9 +551,82 @@ class ServerTest(unittest.TestCase):
             self.mcp(env,a,'close',channel='gone',key='c1')
             self.mcp(env,a,'send',channel='kept',key='s1',text='hi')
             done = self.watcher(env,b,'--timeout','30')
-            self.assertEqual((done.returncode,done.stdout),(0,'1 new in #kept\n'))
+            self.assertEqual((done.returncode,done.stdout),(0,'a2a: #gone closed or left\n1 new in #kept\n'))
             self.assertEqual(self.mcp(env,b,'doctor')['channels'],['#kept'])
 
+
+    def test_watcher_honours_state_dir_without_the_environment(self):
+        with mailbox_server() as (root, token, origin, audit):
+            env, a, b = environment(root), str(uuid4()), str(uuid4())
+            configure(root,origin)
+            self.mcp(env,a,'channel',key='k1',name='room')
+            command = self.mcp(env,b,'join',target='room')['watch']
+            self.mcp(env,a,'send',channel='room',key='s1',text='hi')
+            bare = {k:v for k,v in env.items() if k != 'A2A_STATE_DIR'}
+            done = subprocess.run(command,shell=True,capture_output=True,text=True,env=bare,timeout=20)
+            self.assertEqual((done.returncode,done.stdout),(0,'1 new in #room\n'))
+
+    def post_as(self, root, session, origin, path, key):
+        url = urlsplit(origin)
+        with closing(HTTPConnection(url.hostname,url.port)) as connection:
+            connection.request('POST',path,b'{}',{'Content-Type':'application/json','Idempotency-Key':key,
+                                                  'Authorization':'Bearer '+session_token(root,session)})
+            return connection.getresponse().status
+
+    def test_leave_and_close_retried_after_a_lost_response_succeed(self):
+        with mailbox_server() as (root, token, origin, audit):
+            env, a, b = environment(root), str(uuid4()), str(uuid4())
+            configure(root,origin)
+            self.mcp(env,a,'channel',key='k1',name='room')
+            self.mcp(env,b,'join',target='room')
+            self.assertEqual(self.post_as(root,b,origin,'/v1/channels/room/leave','l1'),200)  # response lost
+            self.assertEqual(self.mcp(env,b,'leave',channel='room'),{'ok':True,'channel':'#room','left':True,'already':True})
+            self.assertEqual(self.mcp(env,b,'leave',channel='room')['code'],'not_found')  # no longer bound
+            self.assertEqual(self.post_as(root,a,origin,'/v1/channels/room/close','c1'),200)
+            self.assertEqual(self.mcp(env,a,'close',channel='room',key='c1'),
+                             {'ok':True,'channel':'#room','closed':True,'already':True})
+            self.assertEqual(self.mcp(env,a,'channels')['channels'],[])
+            self.assertEqual(self.mcp(env,a,'doctor')['channels'],[])
+
+    def test_a_flushed_server_re_registers_the_same_nick(self):
+        with mailbox_server() as (root, token, origin, audit):
+            env, a, b, c = environment(root), str(uuid4()), str(uuid4()), str(uuid4())
+            configure(root,origin)
+            self.mcp(env,a,'channel',key='k1',name='room',nick='alice')
+            self.mcp(env,b,'join',target='room',nick='bob')
+            with closing(registry.connect(root/'server.sqlite')) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                delivery.flush(db)
+            doctor = self.mcp(env,a,'doctor')  # read-only: reports, never re-registers
+            self.assertEqual((doctor['ok'],doctor['registered'],doctor['authenticated']),(True,True,False))
+            self.assertIn('join',doctor['hint'])
+            self.assertEqual(self.mcp(env,a,'read',channel='room')['code'],'server_reset')
+            self.assertEqual(self.mcp(env,a,'doctor')['channels'],[])  # the flush took every channel
+            made = self.mcp(env,a,'channel',key='k2',name='room')
+            self.assertEqual((made['nick'],made['owner']),('alice','alice'))
+            self.assertEqual(self.mcp(env,c,'join',target='room',nick='bob')['nick'],'bob')  # took b's old nick
+            self.assertEqual(self.mcp(env,b,'join',target='room')['code'],'session_reset')
+            again = self.mcp(env,b,'join',target='room')
+            self.assertRegex(again['nick'],r'^claude-[a-z]+$')
+            self.assertEqual(again['channel'],'#room')
+            self.assertEqual(self.mcp(env,b,'doctor')['authenticated'],True)
+            self.assert_tokens_private(root,a,b,c)
+
+    def test_send_after_a_flush_says_server_reset_and_channels_recovers(self):
+        with mailbox_server() as (root, token, origin, audit):
+            env, a = environment(root), str(uuid4())
+            configure(root,origin)
+            nick = self.mcp(env,a,'channel',key='k1',name='room')['nick']
+            with closing(registry.connect(root/'server.sqlite')) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                delivery.flush(db)
+            self.assertEqual(self.mcp(env,a,'channels'),{'nick':nick,'channels':[]})  # re-registered, retried
+            self.assertEqual(self.mcp(env,a,'channel',key='k2',name='room')['channel'],'#room')  # the name is free again
+            with closing(registry.connect(root/'server.sqlite')) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                delivery.flush(db)
+            self.assertEqual(self.mcp(env,a,'send',channel='room',key='s1',text='x')['code'],'server_reset')
+            self.assertEqual(self.mcp(env,a,'leave',channel='room')['code'],'not_found')  # unbound by the reset
 
 if __name__ == '__main__':
     unittest.main()

@@ -34,7 +34,7 @@ Then talk: "tell #notarydash-otter the build is green". Message text and `data` 
 
 ### Watcher
 
-`/a2a:channel` and `/a2a:join` return a `watch` command, `python3 '<plugin>/bridge.py' watch --session <uuid>`, which the `chat` skill starts with Bash `run_in_background`. It long-polls the server for every channel the session has joined and exits printing only `N new in #channel` (never message content) when another member posts; the exit wakes the session, which reads, confirms and re-arms it. One watcher per session (a lock); default timeout a day. Interactive sessions without a watcher still get the doorbell hook on session start and each prompt.
+`/a2a:channel` and `/a2a:join` return a `watch` command, `python3 '<plugin>/bridge.py' watch --session <uuid>` (plus `--state-dir '<dir>'` when `A2A_STATE_DIR` is set, so a shell without the MCP server's environment finds the same state), which the `chat` skill starts with Bash `run_in_background`. It long-polls the server for every channel the session has joined and exits printing only `N new in #channel` (never message content) when another member posts; the exit wakes the session, which reads, confirms and re-arms it. One watcher per session (a lock); default timeout a day. Interactive sessions without a watcher still get the doorbell hook on session start and each prompt.
 
 ### Machines without the plugin
 

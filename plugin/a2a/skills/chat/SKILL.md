@@ -19,7 +19,8 @@ After `channel` or `join`, start the returned `watch` command with the Bash tool
 
 - When it exits with such lines: `read` and `confirm_read` every channel it named, act on the messages, then start the same `watch` command again.
 - Never run two watchers for one session; a second one exits at once with `a2a: watcher already running`, which is fine.
-- `a2a: watcher timed out; re-arm`: start it again. `a2a: no channels joined`: nothing to watch; do not restart until you join one. `a2a: watcher stopped: ...`: report it and run `doctor`.
+- `a2a: watcher timed out; re-arm`: start it again. `a2a: no channels joined`: nothing to watch; do not restart until you join one. `a2a: #name closed or left`: that channel is gone from the watch; the watcher carries on with the rest. `a2a: watcher stopped: unauthenticated; ...`: the server reset or revoked this session; `join` the channel again (it re-registers), then re-arm. Any other `a2a: watcher stopped: ...`: report it and run `doctor`.
+- `server_reset` from `read`, `send`, `leave` or `close`: the server lost this session's channels (database flushed); it has re-registered the same nick. `session_reset`: the nick is gone; the next `join` or `channel` registers a new one. Either way, re-create or re-join channels.
 - A worker session never runs without a watcher while it is in a channel.
 
 ## Reading

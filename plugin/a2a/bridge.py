@@ -34,6 +34,9 @@ WAIT_MAX = 25  # the server's longest wait, in seconds
 WAIT_CURSORS = 64
 WATCH_TIMEOUT = 86400
 BACKOFF_MAX = 30
+RESET_HINT = ('The server no longer accepts this session (database flushed or token revoked). '
+              'join or channel re-registers it; then join your channels again.')
+WATCH_UNAUTHENTICATED = 'a2a: watcher stopped: unauthenticated; call join to re-register this session, then re-arm'
 
 
 class Problem(Exception):
@@ -309,6 +312,54 @@ def session_client(path):
     return Client(known['origin'],known['token']), known['nick']
 
 
+def reregister(path, unauthenticated):
+    """After a 401 for a registered session: the server lost its credential (a flushed database) or
+    revoked it. Re-register the same token and nick; either way every binding is stale and goes. A nick
+    taken since, or a revoked token (both 409), starts the session over: `session_reset`, and the next
+    join or channel registers a new nick. Any other failure leaves state alone and re-raises the 401."""
+    known = meta(path)
+    if not {'token','nick','origin'} <= known.keys():
+        raise unauthenticated
+    try:
+        got = Client(known['origin']).call('POST',body={'token':known['token'],'nick':known['nick']},
+                                           timeout=10,base='/v1/register').get('session')
+    except Problem as problem:
+        if problem.result['code'] != 'conflict':
+            raise unauthenticated from None
+        forget(path,'token','nick')
+        raise Problem('session_reset') from None
+    if got != known['nick']:
+        raise Problem('unavailable')
+    forget(path)
+
+
+def forget(path, *keys):
+    """Drop every binding (and pending batch), and the given meta keys."""
+    with closing(state(path)) as db, db:
+        db.execute('DELETE FROM pending')
+        db.execute('DELETE FROM bindings')
+        db.executemany('DELETE FROM meta WHERE key=?',((key,) for key in keys))
+
+
+def recovering(path, client, call):
+    """call(client), once more after re-registering if the server no longer knows this session."""
+    try:
+        return call(client)
+    except Problem as problem:
+        if problem.result['code'] != 'unauthenticated':
+            raise
+        reregister(path,problem)
+    return call(client)
+
+
+def stale(path, problem):
+    """A 401 on a call addressed to a joined channel: after re-registering, that channel is gone."""
+    if problem.result['code'] == 'unauthenticated':
+        reregister(path,problem)
+        raise Problem('server_reset') from None
+    raise problem
+
+
 def session_origin(path):
     known = meta(path)
     origin = (known.get('origin') if 'nick' in known else None) or machine_origin(save=True)
@@ -355,9 +406,17 @@ def project_name(cwd=None):
     return name or 'chan'
 
 
+def quoted(text):
+    return "'"+str(text).replace("'","'\\''")+"'"
+
+
 def watch_command(session):
-    bridge = str(Path(__file__).resolve()).replace("'","'\\''")
-    return f"python3 '{bridge}' watch --session {session}"
+    """The watcher's command line. A2A_STATE_DIR goes in as --state-dir: the shell that runs it may not
+    have the MCP server's environment."""
+    command = f"python3 {quoted(Path(__file__).resolve())} watch --session {session}"
+    if os.environ.get('A2A_STATE_DIR'):
+        command += f" --state-dir {quoted(os.environ['A2A_STATE_DIR'])}"
+    return command
 
 
 def joined(session, origin, nick, box):
@@ -434,28 +493,33 @@ def invoke(name, args, agent_session_id=None):
         origin = session_origin(path)
         client, nick = registered(path,origin,args.get('nick'))
         body = {'name':channel_name(args['name'])} if 'name' in args else {'project':project_name()}
-        box = checked_channel(client.call('POST',key=args['key'],body=body,timeout=10,base='/v1/channels'))
+        box = checked_channel(recovering(path,client,lambda client: client.call(
+            'POST',key=args['key'],body=body,timeout=10,base='/v1/channels')))
         bind(path,box['id'],box['name'])
         return joined(session,origin,nick,box)
     if name == 'join':
         return join(session,path,args)
     if name == 'channels':
         client, nick = session_client(path)
+        items = recovering(path,client,lambda client: client.call('GET',timeout=5,base='/v1/channels')).get('items') or []
         here = {mailbox for mailbox,*_ in bindings(path)}
-        items = client.call('GET',timeout=5,base='/v1/channels').get('items') or []
         return {'nick':nick,'channels':[{'channel':'#'+box['name'],'owner':box.get('owner'),'members':box.get('members'),
                                          'joined':box['id'] in here} for box in map(checked_channel,items)]}
     channel = channel_name(args['channel'])
     if name in ('leave','close'):
         client, _ = session_client(path)
+        was_bound = any(bound_name == channel for _,bound_name,*_ in bindings(path))
         try:
             if 'key' in args:
                 result = client.call('POST',f'/{channel}/{name}',key=args['key'],timeout=10,base='/v1/channels')
             else:
                 result = internal_key_call(client,'POST',f'/{channel}/{name}',timeout=10,base='/v1/channels')
         except Problem as problem:
-            if problem.result['code'] == 'not_found':
-                unbind(path,channel)  # closed, pruned or not a member: nothing left to watch
+            if problem.result['code'] != 'not_found':
+                stale(path,problem)
+            unbind(path,channel)  # closed, pruned or not a member: nothing left to watch
+            if was_bound:  # e.g. a retry after a lost response: the server already did it
+                return {'ok':True,'channel':'#'+channel,('left' if name == 'leave' else 'closed'):True,'already':True}
             raise
         unbind(path,channel)
         return {'ok':True,'channel':'#'+channel,**({'left':True} if name == 'leave' else result)}
@@ -465,11 +529,17 @@ def invoke(name, args, agent_session_id=None):
     client, _ = session_client(path)
     suffix = f'/{mailbox}/messages'
     if name == 'read':
-        page = client.call('GET',suffix,after=cursor)
+        try:
+            page = client.call('GET',suffix,after=cursor)
+        except Problem as problem:
+            stale(path,problem)
         batch = save_batch(path,mailbox,cursor,page['next_cursor']) if page['items'] else None
         return {'notice':UNTRUSTED,'channel':'#'+channel,'items':page['items'],'batch':batch}
     if name == 'send':
-        return client.call('POST',suffix,key=args['key'],body={k:args[k] for k in ('text','data') if k in args})
+        try:
+            return client.call('POST',suffix,key=args['key'],body={k:args[k] for k in ('text','data') if k in args})
+        except Problem as problem:
+            stale(path,problem)
     raise Problem('invalid_arguments')
 
 
@@ -498,8 +568,14 @@ def doctor(path):
     result = {'ok':True,'configured':True,'reachable':True,'origin':origin,'registered':'nick' in known,
               'authenticated':False,'nick':known.get('nick'),'channels':['#'+name for _,name,*_ in bindings(path)]}
     if 'nick' in known:
-        me = Client(origin,known['token']).call('GET',timeout=2,base='/v1/session')
-        result.update(authenticated=True,nick=me.get('session'))
+        try:
+            me = Client(origin,known['token']).call('GET',timeout=2,base='/v1/session')
+        except Problem as problem:
+            if problem.result['code'] != 'unauthenticated':
+                raise
+            result['hint'] = RESET_HINT  # read-only: join or channel does the re-registering
+        else:
+            result.update(authenticated=True,nick=me.get('session'))
     return result
 
 
@@ -512,7 +588,7 @@ def join(session, path, args):
     if name is None:
         return {'ok':True,'connected':True,'nick':nick,'origin':origin}
     # Membership is a set, so the join needs no caller-chosen key: any fresh one will do.
-    result = internal_key_call(client,'POST',f'/{name}/join',timeout=10,base='/v1/channels')
+    result = recovering(path,client,lambda client: internal_key_call(client,'POST',f'/{name}/join',timeout=10,base='/v1/channels'))
     box = checked_channel(result.get('channel'))
     bind(path,box['id'],box['name'],result.get('cursor'))  # read and the watcher start after `recent`
     return {**joined(session,origin,nick,box),'notice':UNTRUSTED,'recent':result.get('recent') or []}
@@ -614,12 +690,15 @@ def watch_loop(path, deadline, out, pause):
         if remaining < 1:
             out('a2a: watcher timed out; re-arm')
             return 0
-        try:  # a locked or hot-journal state is transient, never "no channels joined"
+        try:  # a locked state, or one still being created, is transient, never "no channels joined"
             known, joined_here = meta(path,strict=True), bindings(path,strict=True)[:WAIT_CURSORS]
-        except sqlite3.Error:
+        except sqlite3.OperationalError:
             pause(max(0,min(backoff,deadline-monotonic())))
             backoff = min(backoff*2,BACKOFF_MAX)
             continue
+        except sqlite3.DatabaseError:  # not a database, or corrupt: retrying never helps
+            out('a2a: watcher stopped: state unreadable')
+            return 1
         if not {'token','nick','origin'} <= known.keys() or not joined_here:
             out('a2a: no channels joined')
             return 0
@@ -633,9 +712,9 @@ def watch_loop(path, deadline, out, pause):
         except Problem as problem:
             code = problem.result['code']
             if code == 'unauthenticated':
-                out('a2a: watcher stopped: unauthenticated')
+                out(WATCH_UNAUTHENTICATED)
                 return 1
-            if code == 'not_found' and drop_gone(path,client):
+            if code == 'not_found' and drop_gone(path,client,out):
                 continue  # a closed or pruned channel no longer blocks the others
             if code in ('invalid_cursor','invalid_request'):
                 out(f'a2a: watcher stopped: {code}')
@@ -652,8 +731,8 @@ def watch_loop(path, deadline, out, pause):
             return 0
 
 
-def drop_gone(path, client):
-    """Unbind channels this session is no longer a member of. Whether any went."""
+def drop_gone(path, client, out):
+    """Unbind (and report) channels this session is no longer a member of. Whether any went."""
     try:
         live = {box.get('id') for box in client.call('GET',timeout=5,base='/v1/channels').get('items') or ()
                 if isinstance(box,dict)}
@@ -662,6 +741,7 @@ def drop_gone(path, client):
     gone = [name for box,name,_,_ in bindings(path) if box not in live]
     for name in gone:
         unbind(path,name)
+        out(f'a2a: #{name} closed or left')
     return bool(gone)
 
 
@@ -729,7 +809,10 @@ def watch_main(argv):
     parser = argparse.ArgumentParser(prog='bridge.py watch')
     parser.add_argument('--session',required=True)
     parser.add_argument('--timeout',type=int,default=WATCH_TIMEOUT)
+    parser.add_argument('--state-dir',help='where session state lives (as A2A_STATE_DIR)')
     args = parser.parse_args(argv)
+    if args.state_dir:
+        os.environ['A2A_STATE_DIR'] = args.state_dir
     session = canonical_uuid(args.session)
     if session is None or args.timeout < 1:
         raise SystemExit('a2a: watch needs --session <uuid> and a positive --timeout')

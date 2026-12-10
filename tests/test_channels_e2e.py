@@ -100,7 +100,7 @@ class ChannelsEndToEndTest(unittest.TestCase):
         self.assertEqual((joined['ok'],joined['channel'],joined['nick'],joined['notice']),(True,'#acceptance','bob',UNTRUSTED))
         self.assertEqual(joined['recent'],[earlier])
         self.assertEqual(joined['members'],['alice','bob'])
-        self.assertEqual(joined['watch'],f"python3 '{PLUGIN.resolve()}' watch --session {b.session}")
+        self.assertEqual(joined['watch'],f"python3 '{PLUGIN.resolve()}' watch --session {b.session} --state-dir '{b_env['A2A_STATE_DIR']}'")
 
         with subprocess.Popen([sys.executable,str(PLUGIN),'watch','--session',b.session,'--timeout','15'],
                               stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=b_env) as watcher:
