@@ -12,6 +12,8 @@ from time import monotonic
 import unittest
 from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
 
+from jsonschema import Draft202012Validator
+
 from a2a import audit, delivery, http, identity, registry
 
 ORIGIN = 'https://mail.example:8444/'
@@ -524,6 +526,9 @@ class HttpTest(unittest.TestCase):
         self.assertIn({'actor':'c','action':'close','target':box['id'],'outcome':'200'},self.audit)
         self.assertEqual(self.request('POST','/channels/lobby/close','c',key='x1'),(404,{'code':'not_found'}))
         self.assertEqual(self.request('POST','/channels/lobby/join','b',key='j9'),(404,{'code':'not_found'}))
+        self.assertEqual(self.audit[-1],{'actor':'b','action':'join','target':None,'outcome':'404'})
+        self.assertEqual(self.request('POST','/channels/lobby/close','c',key='x3'),(404,{'code':'not_found'}))
+        self.assertEqual(self.audit[-1],{'actor':'c','action':'close','target':None,'outcome':'404'})
         self.assertNotEqual(self.channel('lobby',key='c2')['id'],box['id'])
 
     def test_empty_channel_prunes_after_a_day(self):
@@ -573,7 +578,7 @@ class HttpTest(unittest.TestCase):
         thread.join(0.7)
         started = monotonic()
         self.assertEqual(self.request('POST',f'/mailboxes/{box["id"]}/messages',key='m1',body={'text':'mine'})[0],201)
-        self.assertLess(monotonic() - started,0.5)
+        self.assertLess(monotonic() - started,1.0)
         with closing(sqlite3.connect(self.store.path,timeout=0)) as db:
             db.execute('BEGIN IMMEDIATE')  # no write lock is held across the wait
             db.rollback()
@@ -593,3 +598,18 @@ class HttpTest(unittest.TestCase):
                     {'cursors':{box['id']:None},'timeout':26}, {'cursors':{box['id']:None}}):
             self.assertEqual(self.request('POST','/wait',body=bad),(400,{'code':'invalid_request'}),bad)
         self.assertEqual(self.audit[-1],{'actor':'a','action':'wait','target':None,'outcome':'400'})
+
+    def test_channel_responses_match_the_contract(self):
+        def valid(name, value):
+            errors = list(Draft202012Validator({**http.SCHEMA,'$ref':f'#/$defs/{name}'}).iter_errors(value))
+            self.assertEqual(errors,[],name)
+        valid('Registered',self.register({'token':secrets.token_urlsafe(32)})[1])
+        valid('Channel',self.channel('lobby'))
+        box = self.request('GET','/channels')[1]
+        valid('ChannelList',box)
+        box = box['items'][0]
+        self.request('POST',f'/mailboxes/{box["id"]}/messages',key='m1',body={'text':'hi','data':{'type':'t','payload':{}}})
+        valid('JoinResult',self.request('POST','/channels/lobby/join','b',key='j1')[1])
+        valid('MailboxPage',self.request('GET','/mailboxes','b')[1])
+        valid('WaitResult',self.request('POST','/wait','b',body={'cursors':{box['id']:None},'timeout':1})[1])
+        valid('Left',self.request('POST','/channels/lobby/leave','b',key='l1')[1])

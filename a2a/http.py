@@ -287,7 +287,7 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
         action = 'unknown'
         try:
             if env['REQUEST_METHOD'] == 'POST' and env['PATH_INFO'] == '/v1/enroll':
-                # The only unauthenticated route. The code and token stay out of audit and logs.
+                # Unauthenticated, like register. The code and token stay out of audit and logs.
                 action = 'enroll'
                 if env.get('QUERY_STRING'):
                     raise invalid('query_not_allowed')
@@ -383,10 +383,10 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
                             name = target
                             channel = registry.resolve_channel(db,name)
                             target = channel.id if channel is not None else None
-                            if channel is None:
-                                raise delivery.missing()
                             if action == 'close_channel':
                                 action = 'close'  # the mailbox close, keyed by mailbox id in write_results
+                            if channel is None:
+                                raise delivery.missing()
                         if parse_error:
                             if (action not in ADMIN and action != 'join' and target is not None
                                     and registry.get_active(db,actor,target,now) is None):
