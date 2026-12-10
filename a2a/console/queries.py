@@ -18,20 +18,21 @@ PAGE = 50
 EXPORT_BATCH = 200
 EXPORT_ATTEMPTS = 3
 EXPORT_RETRY_S = 0.05
-STATES = ('active', 'expiring', 'expired', 'closed')
+STATES = ('active', 'expiring', 'expired', 'closed', 'pruned')
 LIVE_STATES = ('active', 'expiring')
 KINDS = ('opened', 'sent', 'received', 'closed')  # index == kind_rank
 MINUTE_MS = 60_000
 MAX_SEQ = 2**63 - 1
 HEX_PREFIX = re.compile(r'[0-9a-f]{1,64}')
 
-# One definition of mailbox state, shared by every query. Closed wins over expired.
+# One definition of mailbox state, shared by every query. Closed wins over pruned and expired.
 STATE_SQL = '''CASE
     WHEN m.closed_at IS NOT NULL THEN 'closed'
+    WHEN m.pruned_at IS NOT NULL THEN 'pruned'
     WHEN m.expires_at IS NOT NULL AND m.expires_at <= :now THEN 'expired'
     WHEN m.expires_at IS NOT NULL AND m.expires_at - :now < :expiring THEN 'expiring'
     ELSE 'active' END'''
-LIVE_SQL = 'm.closed_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > :now)'
+LIVE_SQL = 'm.closed_at IS NULL AND m.pruned_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > :now)'
 
 
 class NotFound(LookupError):
@@ -88,7 +89,8 @@ def mailbox_rows(db, now, settings, *, states=STATES, owner=None, after=None, ma
     marks, names = placeholders('s', states)
     rows = db.query('mailboxes', f'''
         SELECT * FROM (
-            SELECT m.seq, m.id, m.type, m.owner, m.created_at, m.expires_at, m.closed_at,
+            SELECT m.seq, m.id, m.type, m.name, m.owner, m.created_at, m.expires_at, m.closed_at,
+                   m.emptied_at, m.pruned_at,
                    {STATE_SQL} AS state,
                    (SELECT COUNT(*) FROM messages g WHERE g.mailbox = m.id) AS messages,
                    (SELECT created_at FROM messages g WHERE g.mailbox = m.id
@@ -103,7 +105,10 @@ def mailbox_rows(db, now, settings, *, states=STATES, owner=None, after=None, ma
 
 
 def people(db, ids):
-    """Owner first, then participants, per mailbox, with credential counts."""
+    """Owner first, then participants, per mailbox, with credential counts.
+
+    A channel's participants are its members, owner included, so each member is listed once:
+    role 'owner' for the current owner, else 'member'. A channel may have no owner."""
     marks, names = placeholders('b', ids)
     rows = db.query('people', f'''
         SELECT x.mailbox, x.session, x.role, s.agent,
@@ -111,11 +116,14 @@ def people(db, ids):
                    AS active_credentials,
                (SELECT COUNT(*) FROM credentials c WHERE c.session_id = x.session AND c.revoked = 1)
                    AS revoked_credentials
-        FROM (SELECT id AS mailbox, owner AS session, 'owner' AS role FROM mailboxes WHERE id IN ({marks})
+        FROM (SELECT id AS mailbox, owner AS session, 'owner' AS role FROM mailboxes
+                  WHERE id IN ({marks}) AND type <> 'channel'
               UNION ALL
-              SELECT mailbox, session, 'participant' FROM participants WHERE mailbox IN ({marks})) x
+              SELECT p.mailbox, p.session, CASE WHEN m.type <> 'channel' THEN 'participant'
+                         WHEN p.session = m.owner THEN 'owner' ELSE 'member' END
+              FROM participants p JOIN mailboxes m ON m.id = p.mailbox WHERE p.mailbox IN ({marks})) x
         JOIN logical_sessions s ON s.id = x.session
-        ORDER BY x.mailbox, x.role, x.session''', names)
+        ORDER BY x.mailbox, x.role <> 'owner', x.session''', names)
     result = {i: [] for i in ids}
     for row in rows:
         result[row['mailbox']].append({k: row[k] for k in
@@ -507,7 +515,8 @@ def get_system(db, audit=None, *, now):
         'journal_mode': db.scalar('journal_mode', 'PRAGMA journal_mode'),
         'rows': {t: db.scalar(f'count_{t}', f'SELECT COUNT(*) FROM {t}') for t in tables},
         'oldest_message_at': first, 'newest_message_at': last,
-        'prune': {'rule': "temporary mailboxes are deleted once closed or past expires_at, checked every 60 s",
+        'prune': {'rule': "temporary mailboxes are deleted once closed or past expires_at; channels with no"
+                          " members for 24 h are marked pruned (history kept); checked every 60 s",
                   'awaiting_prune': awaiting, 'next_expiry_at': next_expiry},
         'cursor_key_present': os.path.exists(db.path.parent / 'cursor.key'),  # existence only, never read
         'audit': None}

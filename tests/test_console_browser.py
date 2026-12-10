@@ -12,7 +12,7 @@ from contextlib import closing
 
 from a2a import audit, delivery, http as mailbox_http, identity, registry
 from a2a.console import app as console_app, auth
-from test_console_http import INVITE_URL, StubMailbox
+from test_console_http import StubMailbox
 
 try:
     from playwright.sync_api import sync_playwright
@@ -278,51 +278,44 @@ class ConsoleBrowserTest(unittest.TestCase):
         self.assertEqual(console_errors, [], f'Console errors: {console_errors}')
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 
-    def test_invite_form_shows_url_and_command(self):
-        launch_kwargs = {'headless': True}
-        if CHROME_PATH.exists():
-            launch_kwargs['executable_path'] = str(CHROME_PATH)
+    def test_channels_view_names_owner_members_and_pruned_history(self):
+        now = 1_800_000_000_000
+        store = delivery.Store(self.state_dir / 'mail.sqlite', b'k' * 32)
+        with self._db() as db, db:
+            for name in ('chanowner', 'chanmate'):
+                identity.register(db, identity.Identity('claude', name))
+            live = registry.create_channel(db, 'chanowner', now, name='proj-otter')
+            registry.join_channel(db, 'chanmate', 'proj-otter', now)
+            registry.leave_channel(db, 'chanowner', 'proj-otter', now)
+            pruned = registry.create_channel(db, 'chanmate', now, name='proj-moth')
+        with self._db() as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            store.run(db, 'chanmate', 'send', now, key='chan-1', mailbox=pruned.id, body={'text': 'old news'})
+        with self._db() as db, db:
+            registry.leave_channel(db, 'chanmate', 'proj-moth', now)
+            db.execute('UPDATE mailboxes SET pruned_at=? WHERE id=?', (now, pruned.id))
         page_errors = []
         with sync_playwright() as p:
-            browser = p.chromium.launch(**launch_kwargs)
-            context = browser.new_context(viewport={'width': 1280, 'height': 800})
-            context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=self.base_url)
-            page = context.new_page()
+            browser, page = self._browser(p)
             page.on('pageerror', lambda e: page_errors.append(str(e)))
-            page.goto(self.base_url + '/', wait_until='domcontentloaded')
-            page.fill('#login-token', self.token)
-            page.click('#login-form button[type="submit"]')
-            page.wait_for_selector('#app-view:not([hidden])')
-            page.goto(f'{self.base_url}/#/sessions', wait_until='domcontentloaded')
-            page.wait_for_selector('#invite-form')
+            self._login(page, self.base_url)
+            self.assertEqual(page.text_content('.tab[data-page="mailbox"]'), 'Channels')
+            page.wait_for_selector('#mailbox-list a.mailbox-link[title="%s"]' % live.id)
 
-            page.fill('#invite-name', 'laptop')
-            page.fill('#invite-label', 'codex')
-            page.click('#invite-form button[type="submit"]')
-            page.wait_for_selector('#invite-result .invite-url')
-            self.assertEqual(page.input_value('#invite-result .invite-url'), INVITE_URL)
-            self.assertEqual(page.input_value('#invite-result .invite-join'), f"join '{INVITE_URL}'")
-            self.assertEqual(self.stub.calls[0]['body'], {'name': 'laptop', 'label': 'codex'})
+            def row(box):
+                return page.locator('#mailbox-list tr', has=page.locator('a.mailbox-link[title="%s"]' % box))
+            self.assertEqual(row(live.id).locator('.mailbox-link').text_content(), '#proj-otter')
+            self.assertEqual(row(live.id).locator('.mailbox-type').text_content(), 'channel')
+            self.assertEqual(row(live.id).locator('.mailbox-owner').text_content(), 'none')
+            self.assertEqual(row(live.id).locator('.mailbox-participants').text_content(), 'chanmate')
+            self.assertEqual(row(pruned.id).locator('.mailbox-link').text_content(), '#proj-moth')
+            self.assertEqual(row(pruned.id).locator('.mailbox-state').text_content(), 'pruned')
+            self.assertEqual(row(self.box['id']).locator('.mailbox-type').text_content(), self.box['type'])
 
-            page.click('#invite-result .invite-copy-join')
-            self.assertEqual(page.evaluate('navigator.clipboard.readText()'), f"join '{INVITE_URL}'")
-            page.click('#invite-result .invite-copy-url')
-            self.assertEqual(page.evaluate('navigator.clipboard.readText()'), INVITE_URL)
-
-            # A poll re-render of the Sessions tab must not wipe the one-time URL.
-            page.click('#invite-title')
-            with page.expect_response(lambda r: r.url.endswith('/api/sessions')):
-                page.keyboard.press('r')
-            self.assertEqual(page.input_value('#invite-result .invite-url'), INVITE_URL)
-
-            # Errors show the mailbox code and clear the previous result.
-            self.stub.status, self.stub.payload = 409, {'code': 'conflict'}
-            self.assertEqual(page.input_value('#invite-name'), '')
-            page.fill('#invite-name', 'laptop')
-            page.click('#invite-form button[type="submit"]')
-            page.wait_for_selector('#invite-error:not([hidden])')
-            self.assertIn('conflict', page.text_content('#invite-error'))
-            self.assertEqual(page.locator('#invite-result .invite-url').count(), 0)
+            page.goto(f'{self.base_url}/#/mailbox/{pruned.id}', wait_until='domcontentloaded')
+            page.wait_for_selector('.message-card')
+            self.assertEqual(page.text_content('#mailbox-title'), '#proj-moth [pruned]')
+            self.assertIn('old news', page.text_content('#mailbox-messages'))
             browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 

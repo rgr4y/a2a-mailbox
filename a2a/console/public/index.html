@@ -40,7 +40,7 @@
 
   <div id="status-bar" class="status-bar" role="status" aria-live="polite">
     <span class="status-item"><span class="status-label">API</span> <span id="status-api">--</span></span>
-    <span class="status-item"><span class="status-label">MAILBOXES</span> <span id="status-mailboxes">--</span></span>
+    <span class="status-item"><span class="status-label">CHANNELS</span> <span id="status-mailboxes">--</span></span>
     <span class="status-item"><span class="status-label">SESSIONS</span> <span id="status-sessions">--</span></span>
     <span class="status-item"><span class="status-label">MSGS</span> <span id="status-messages">--</span></span>
     <span class="status-item"><span class="status-label">AUDIT</span> <span id="status-audit">--</span></span>
@@ -48,7 +48,7 @@
   </div>
 
   <nav id="nav-tabs" class="tabs" aria-label="Pages">
-    <a href="#/mailbox" class="tab" data-page="mailbox">Mailboxes</a>
+    <a href="#/mailbox" class="tab" data-page="mailbox">Channels</a>
     <a href="#/sessions" class="tab" data-page="sessions">Sessions</a>
     <a href="#/activity" class="tab" data-page="activity">Activity</a>
     <a href="#/search" class="tab" data-page="search">Search</a>
@@ -59,7 +59,7 @@
   <main id="pages">
     <section id="page-mailbox" class="page" data-page="mailbox" hidden>
       <div id="mailbox-list-view">
-        <h2>Mailboxes</h2>
+        <h2>Channels</h2>
         <div id="mailbox-alerts" class="alerts"></div>
         <div class="toolbar">
           <label for="mailbox-state">State</label>
@@ -67,11 +67,12 @@
             <option value="">All</option>
             <option value="active">Active</option>
             <option value="closed">Closed</option>
+            <option value="pruned">Pruned</option>
           </select>
           <span id="mailbox-list-count" class="toolbar-note"></span>
         </div>
         <table class="data">
-          <thead><tr><th>Mailbox</th><th>State</th><th>Participants</th><th>Messages</th><th>Last activity</th></tr></thead>
+          <thead><tr><th>Channel</th><th>Type</th><th>State</th><th>Owner</th><th>Members</th><th>Messages</th><th>Last activity</th></tr></thead>
           <tbody id="mailbox-list"></tbody>
         </table>
         <button type="button" class="btn" id="mailbox-list-more" hidden>[ LOAD MORE ]</button>
@@ -79,8 +80,8 @@
 
       <div id="mailbox-thread-view" hidden>
         <nav class="crumbs" aria-label="Breadcrumb">
-          <a class="btn" href="#/mailbox" id="mailbox-back">[ &lt; ALL MAILBOXES ]</a>
-          <span class="crumb-path">Mailboxes / <span id="mailbox-crumb"></span></span>
+          <a class="btn" href="#/mailbox" id="mailbox-back">[ &lt; ALL CHANNELS ]</a>
+          <span class="crumb-path">Channels / <span id="mailbox-crumb"></span></span>
         </nav>
         <h2 id="mailbox-title"></h2>
         <dl id="mailbox-header" class="kv"></dl>
@@ -99,20 +100,6 @@
 
     <section id="page-sessions" class="page" data-page="sessions" hidden>
       <h2>Sessions</h2>
-      <section class="invite" aria-labelledby="invite-title">
-        <h3 id="invite-title">Invite machine</h3>
-        <form id="invite-form" class="toolbar" autocomplete="off">
-          <label for="invite-name">Name</label>
-          <input id="invite-name" name="name" type="text" required maxlength="128"
-                 pattern="[A-Za-z0-9_\-]{1,128}" spellcheck="false" autocomplete="off">
-          <label for="invite-label">Label</label>
-          <input id="invite-label" name="label" type="text" maxlength="128"
-                 pattern="[A-Za-z0-9_\-]{1,128}" placeholder="optional" spellcheck="false" autocomplete="off">
-          <button type="submit" class="btn">[ INVITE ]</button>
-        </form>
-        <p id="invite-error" class="error" role="alert" hidden></p>
-        <div id="invite-result" aria-live="polite"></div>
-      </section>
       <div class="toolbar">
         <button type="button" class="btn btn-danger" id="prune-dead" disabled>[ PRUNE ALL DEAD ]</button>
         <span id="prune-dead-note" class="toolbar-note"></span>
@@ -206,7 +193,7 @@
     <h2 id="flush-title">Flush database</h2>
     <div id="flush-ask">
       <p class="prune-warning">This deletes every session, mailbox and message in the mailbox database, admins and this console's own session included. It cannot be undone.</p>
-      <p>Every machine must rejoin with a new invite. The console's own invite and prune stop working until <code>./init.sh</code> is re-run on the mailbox host. The audit log is kept.</p>
+      <p>Every session must rejoin its channels with <code>/a2a:join</code>. The console's prune stops working until <code>./init.sh</code> is re-run on the mailbox host. The audit log is kept.</p>
       <label for="flush-typed">Type FLUSH to confirm</label>
       <input id="flush-typed" type="text" autocomplete="off" spellcheck="false">
       <p id="flush-error" class="error" role="alert" hidden></p>
@@ -217,7 +204,7 @@
     </div>
     <div id="flush-result" hidden>
       <p id="flush-counts"></p>
-      <p>Every machine must rejoin. Re-run <code>./init.sh</code> on the mailbox host to restore the console's invite and prune and to get a new admin invite. The audit log is kept.</p>
+      <p>Every session must rejoin. Re-run <code>./init.sh</code> on the mailbox host to restore the console's prune. The audit log is kept.</p>
       <div class="dialog-actions">
         <button type="button" class="btn" id="flush-close">[ CLOSE ]</button>
       </div>
@@ -228,13 +215,13 @@
     <h2 id="shortcuts-title">Keyboard shortcuts</h2>
     <table class="data">
       <tbody>
-        <tr><td><kbd>1</kbd>-<kbd>6</kbd></td><td>Switch page (Mailboxes, Sessions, Activity, Search, Requests, System)</td></tr>
+        <tr><td><kbd>1</kbd>-<kbd>6</kbd></td><td>Switch page (Channels, Sessions, Activity, Search, Requests, System)</td></tr>
         <tr><td><kbd>/</kbd></td><td>Focus search</td></tr>
         <tr><td><kbd>r</kbd></td><td>Refresh now</td></tr>
         <tr><td><kbd>s</kbd></td><td>Settings</td></tr>
         <tr><td><kbd>?</kbd></td><td>This dialog</td></tr>
-        <tr><td><kbd>p</kbd></td><td>Play/pause autoscroll (mailbox thread)</td></tr>
-        <tr><td><kbd>Esc</kbd></td><td>Close dialog or drawer, or leave a mailbox thread</td></tr>
+        <tr><td><kbd>p</kbd></td><td>Play/pause autoscroll (channel history)</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Close dialog or drawer, or leave a channel</td></tr>
       </tbody>
     </table>
     <form method="dialog"><button class="btn">[ CLOSE ]</button></form>
@@ -243,7 +230,7 @@
   <dialog id="prune-dialog" aria-labelledby="prune-title">
     <h2 id="prune-title">Prune sessions</h2>
     <p id="prune-text"></p>
-    <p class="prune-warning">Permanent: this deletes each session named above with its credentials, grants and expired invites, the mailboxes it owns with every message in them, and the messages it sent to other mailboxes. It cannot be undone.</p>
+    <p class="prune-warning">Permanent: this deletes each session named above with its credentials, grants and expired invites, the mailboxes it owns with every message in them (its channels are kept: it leaves them and they lose their owner), and the messages it sent anywhere, channels included. It cannot be undone.</p>
     <div class="dialog-actions">
       <button type="button" class="btn" id="prune-cancel">[ CANCEL ]</button>
       <button type="button" class="btn btn-danger" id="prune-confirm">[ PRUNE ]</button>
@@ -254,8 +241,8 @@
     <h2 id="about-title">About</h2>
     <pre class="ascii-frame" id="about-text">+--------------------------------------------+
 | A2A MAILBOX // OPERATOR CONSOLE            |
-| Mailboxes, sessions, activity and requests.|
-| Invites and session prune go via the API.  |
+| Channels, sessions, activity and requests. |
+| Session prune goes via the API.            |
 |                                            |
 | Access:     OPERATOR TOKEN                 |
 | Data:       READ-ONLY MOUNT                |
@@ -286,7 +273,9 @@
 <template id="tpl-mailbox-row">
   <tr class="mailbox-row">
     <td><a class="mailbox-link" href="#"></a></td>
+    <td class="mailbox-type"></td>
     <td class="mailbox-state"></td>
+    <td class="mailbox-owner"></td>
     <td class="mailbox-participants"></td>
     <td class="mailbox-count"></td>
     <td><time class="mailbox-last"></time></td>
@@ -321,23 +310,6 @@
   <span class="hostile-badge" role="note"><span class="hostile-char"></span> <span class="hostile-label"></span></span>
 </template>
 
-<template id="tpl-invite-result">
-  <dl class="kv invite-out">
-    <dt>Session</dt><dd class="invite-session"></dd>
-    <dt>URL</dt>
-    <dd class="invite-field">
-      <input class="invite-url" type="text" readonly spellcheck="false" aria-label="Invite URL">
-      <button type="button" class="btn invite-copy invite-copy-url">[ COPY ]</button>
-    </dd>
-    <dt>Join</dt>
-    <dd class="invite-field">
-      <input class="invite-join" type="text" readonly spellcheck="false" aria-label="Join command">
-      <button type="button" class="btn invite-copy invite-copy-join">[ COPY ]</button>
-    </dd>
-    <dt>Expires</dt><dd><time class="invite-expires"></time></dd>
-  </dl>
-  <p class="toolbar-note">One-time code: shown once, not kept by the console.</p>
-</template>
 
 <template id="tpl-session-row">
   <tr class="session-row">

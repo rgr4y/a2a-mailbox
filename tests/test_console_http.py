@@ -13,7 +13,6 @@ from a2a.console import app as console_app, auth, db as console_db
 from a2a.console.log import ConsoleLogger
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-INVITE_URL = 'https://mb.example:8444/#invitecode-SECRET-abc'
 
 
 class _Quiet(WSGIRequestHandler):
@@ -27,9 +26,7 @@ class StubMailbox:
     def __init__(self, status=201, payload=None):
         self.calls = []
         self.status = status
-        self.payload = payload if payload is not None else {
-            'session': 'laptop', 'url': INVITE_URL, 'join': f"join '{INVITE_URL}'", 'expires_at': 1_800_000_900_000,
-        }
+        self.payload = payload if payload is not None else {}
 
         def wsgi(env, start_response):
             length = int(env.get('CONTENT_LENGTH') or 0)
@@ -389,137 +386,6 @@ class ConsoleHttpTest(ConsoleBase):
         self.assertEqual(json.loads(body)['defaults'], {'density': 'compact', 'poll_s': 10, 'effects': False, 'music': False})
 
 
-class ConsoleInviteTest(ConsoleBase):
-    """POST /api/invites: the console's one write route, proxied to the mailbox admin API."""
-
-    def setUp(self):
-        super().setUp()
-        self.stub = StubMailbox()
-        self.addCleanup(self.stub.close)
-        self.mailbox_token = 'mbtoken-' + 'z' * 40
-        self._write_mailbox_token(self.mailbox_token + '\n')
-        self.app = console_app.application(
-            state_dir=self.state_dir, console_dir=self.console_dir,
-            config={'origin': self.origin, 'mailbox_url': self.stub.url}, logger=self.logger,
-        )
-        _, hdrs, _ = self._login()
-        self.cookie = self._cookie_from(hdrs)
-
-    def _write_mailbox_token(self, text, mode=0o600):
-        path = self.console_dir / 'mailbox.token'
-        path.write_text(text, encoding='ascii')
-        os.chmod(path, mode)
-
-    def _invite(self, body, *, cookie=True, origin=True, app=None, method='POST'):
-        hdrs = {'Content-Type': 'application/json'}
-        if cookie:
-            hdrs['Cookie'] = self.cookie
-        if origin:
-            hdrs['Origin'] = self.origin if origin is True else origin
-        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
-        return call_wsgi(app or self.app, method, '/api/invites', body=raw, headers=hdrs)
-
-    def test_invite_requires_cookie_and_origin(self):
-        st, h, body = self._invite({'name': 'laptop'}, cookie=False)
-        self.assertEqual((st, json.loads(body)['code']), (401, 'unauthorized'))
-        self._assert_security_headers(h)
-        st, _, body = self._invite({'name': 'laptop'}, origin=False)
-        self.assertEqual((st, json.loads(body)['code']), (403, 'forbidden'))
-        st, _, body = self._invite({'name': 'laptop'}, origin='https://evil.example')
-        self.assertEqual((st, json.loads(body)['code']), (403, 'forbidden'))
-        ts_app = console_app.application(
-            state_dir=self.state_dir, console_dir=self.console_dir,
-            config={'origin': self.origin, 'mailbox_url': self.stub.url, 'tailscale_logins': ['rob@example.com']},
-            logger=self.logger,
-        )
-        st, _, _ = self._invite({'name': 'laptop'}, app=ts_app)
-        self.assertEqual(st, 403)
-        for bad in ({'name': 'laptop', 'admin': True}, {'name': 'bad name'}, {'label': 'x'},
-                    {'name': 'laptop', 'label': ''}, b'not json', b''):
-            st, _, body = self._invite(bad)
-            self.assertEqual((st, json.loads(body)['code']), (400, 'bad_request'), bad)
-        st, _, _ = self._invite({'name': 'laptop'}, method='PUT')
-        self.assertEqual(st, 405)
-        # Other /api/* routes stay GET-only.
-        st, _, _ = call_wsgi(self.app, 'POST', '/api/sessions', headers={'Cookie': self.cookie, 'Origin': self.origin})
-        self.assertEqual(st, 405)
-        self.assertEqual(self.stub.calls, [])
-
-    def test_invite_proxies_to_mailbox_api(self):
-        st, h, body = self._invite({'name': 'laptop', 'label': 'codex'})
-        self.assertEqual(st, 201, body)
-        self._assert_security_headers(h)
-        self.assertEqual(json.loads(body), self.stub.payload)
-        st2, _, _ = self._invite({'name': 'desk'})
-        self.assertEqual(st2, 201)
-        first, second = self.stub.calls
-        self.assertEqual((first['method'], first['path']), ('POST', '/v1/invites'))
-        self.assertEqual(first['authorization'], 'Bearer ' + self.mailbox_token)
-        self.assertEqual(first['content_type'], 'application/json')
-        self.assertEqual(first['body'], {'name': 'laptop', 'label': 'codex'})
-        # No label from the form: the console sends label = name, not the mailbox's caller-agent default.
-        self.assertEqual(second['body'], {'name': 'desk', 'label': 'desk'})
-        for call in (first, second):
-            self.assertRegex(call['key'], r'^[A-Za-z0-9_-]{1,128}$')
-        self.assertNotEqual(first['key'], second['key'])
-
-        # Mailbox errors pass through with their code.
-        self.stub.status, self.stub.payload = 409, {'code': 'conflict'}
-        st, _, body = self._invite({'name': 'laptop'})
-        self.assertEqual((st, json.loads(body)), (409, {'code': 'conflict'}))
-
-        logs = self.log_buf.getvalue()
-        for secret in (self.mailbox_token, INVITE_URL, 'invitecode-SECRET', first['key']):
-            self.assertNotIn(secret, logs)
-        self.assertIn('"route":"invite"', logs)
-        invites = [json.loads(line) for line in logs.splitlines() if '"route":"invite"' in line]
-        self.assertTrue(invites and all(e['operator'] == 'rob' for e in invites), invites)  # who invited, no secrets
-
-    def test_invite_mailbox_auth_failure_is_invites_unavailable(self):
-        # A revoked or non-admin console token is a setup problem, not the operator's: 503 like a missing token.
-        for status, code in ((401, 'unauthenticated'), (403, 'forbidden')):
-            self.stub.status, self.stub.payload = status, {'code': code}
-            st, h, body = self._invite({'name': 'laptop'})
-            self.assertEqual((st, json.loads(body)), (503, {'code': 'invites_unavailable'}), status)
-            self._assert_security_headers(h)
-        self.assertEqual(len(self.stub.calls), 2)
-
-    def test_invite_mailbox_unreachable_is_502(self):
-        self.stub.close()
-        st, h, body = self._invite({'name': 'laptop'})
-        self.assertEqual((st, json.loads(body)['code']), (502, 'mailbox_unreachable'))
-        self._assert_security_headers(h)
-        self.stub = StubMailbox(status=200)
-        self.addCleanup(self.stub.close)
-        self.stub.payload = 'not-an-object'
-        app = console_app.application(
-            state_dir=self.state_dir, console_dir=self.console_dir,
-            config={'origin': self.origin, 'mailbox_url': self.stub.url}, logger=self.logger,
-        )
-        st, _, body = self._invite({'name': 'laptop'}, app=app)
-        self.assertEqual((st, json.loads(body)['code']), (502, 'mailbox_unreachable'))
-
-    def test_invite_without_mailbox_token_is_503(self):
-        cases = [('missing', None), ('group-readable', 0o640), ('world-readable', 0o644), ('garbage', 'bad token\n')]
-        for label, case in cases:
-            path = self.console_dir / 'mailbox.token'
-            if path.exists():
-                path.unlink()
-            if isinstance(case, int):
-                self._write_mailbox_token(self.mailbox_token + '\n', mode=case)
-            elif isinstance(case, str):
-                self._write_mailbox_token(case)
-            st, h, body = self._invite({'name': 'laptop'})
-            self.assertEqual((st, json.loads(body)['code']), (503, 'invites_unavailable'), label)
-            self._assert_security_headers(h)
-        path.unlink()
-        path.symlink_to(self.token_file)
-        os.chmod(self.token_file, 0o600)
-        st, _, body = self._invite({'name': 'laptop'})
-        self.assertEqual(st, 503, 'symlink')
-        self.assertEqual(self.stub.calls, [])
-
-
 class AdminWriteBase(ConsoleBase):
     """A console wired to a stub mailbox with a valid mailbox.token and a logged-in cookie."""
 
@@ -550,7 +416,7 @@ class AdminWriteBase(ConsoleBase):
 
 
 class ConsolePruneTest(AdminWriteBase):
-    """POST /api/sessions/{id}/prune and /api/sessions/prune-dead: proxied like /api/invites."""
+    """POST /api/sessions/{id}/prune and /api/sessions/prune-dead: proxied to the mailbox admin API."""
 
     def test_prune_routes_check_tailscale_cookie_origin_and_body_first(self):
         ts_app = console_app.application(
@@ -624,10 +490,43 @@ class ConsolePruneTest(AdminWriteBase):
         routes = {json.loads(line).get('route') for line in logs.splitlines()}
         self.assertTrue({'prune_session', 'prune_dead'} <= routes, routes)
 
+    def test_mailbox_token_must_be_a_private_regular_file(self):
+        path = self.console_dir / 'mailbox.token'
+        for label, mode, text in (('group-readable', 0o640, None), ('world-readable', 0o644, None),
+                                  ('garbage', 0o600, 'bad token\n')):
+            path.unlink()
+            path.write_text(text or self.mailbox_token + '\n', encoding='ascii')
+            os.chmod(path, mode)
+            st, _, body = self._post('/api/sessions/prune-dead')
+            self.assertEqual((st, json.loads(body)['code']), (503, 'admin_unavailable'), label)
+        path.unlink()
+        path.symlink_to(self.token_file)
+        os.chmod(self.token_file, 0o600)
+        st, _, body = self._post('/api/sessions/prune-dead')
+        self.assertEqual((st, json.loads(body)['code']), (503, 'admin_unavailable'), 'symlink')
+        self.assertEqual(self.stub.calls, [])
+
+    def test_non_object_mailbox_reply_is_502(self):
+        self.stub.status, self.stub.payload = 200, 'not-an-object'
+        st, _, body = self._post('/api/sessions/prune-dead')
+        self.assertEqual((st, json.loads(body)['code']), (502, 'mailbox_unreachable'))
+
     def _write_token(self):
         path = self.console_dir / 'mailbox.token'
         path.write_text(self.mailbox_token + '\n', encoding='ascii')
         os.chmod(path, 0o600)
+
+
+class ConsoleInviteRemovedTest(AdminWriteBase):
+    """The console no longer mints invites: /api/invites is an ordinary GET-only /api/* path."""
+
+    def test_invites_route_is_gone(self):
+        st, h, body = self._post('/api/invites', json.dumps({'name': 'laptop'}).encode())
+        self.assertEqual((st, json.loads(body)['code']), (405, 'method_not_allowed'))
+        self._assert_security_headers(h)
+        st, _, _ = call_wsgi(self.app, 'GET', '/api/invites', headers={'Cookie': self.cookie})
+        self.assertEqual(st, 404)
+        self.assertEqual(self.stub.calls, [])
 
 
 class ConsoleFlushTest(AdminWriteBase):

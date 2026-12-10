@@ -108,9 +108,9 @@
     });
   }
 
-  // Audit targets: a session for these actions, a mailbox for the mailbox routes.
-  const SESSION_TARGETS = ["invite", "enroll", "prune_session"];
-  const MAILBOX_TARGETS = ["open", "read", "send", "ack", "close"];
+  // Audit targets: a session for these actions, a mailbox for the mailbox and channel routes.
+  const SESSION_TARGETS = ["invite", "enroll", "register", "prune_session"];
+  const MAILBOX_TARGETS = ["open", "read", "send", "ack", "close", "create_channel", "join", "leave"];
 
   function appendNotice(container, title, text) {
     const frag = cloneTemplate("tpl-notice");
@@ -490,11 +490,22 @@
 
   // ---- Renderers ------------------------------------------------------------
 
+  // A channel shows as #name (a pruned one keeps its former name); other mailboxes by short id.
+  function boxLabel(box) {
+    return box.type === "channel" && box.name ? "#" + box.name : shortId(box.id);
+  }
+
+  function ownerNode(box) {
+    return box.owner ? sessionLink(box.owner) : document.createTextNode("none");
+  }
+
   function renderMailboxRow(box) {
     const frag = cloneTemplate("tpl-mailbox-row");
     const link = frag.querySelector(".mailbox-link");
-    link.textContent = shortId(box.id);
+    link.textContent = boxLabel(box);
     link.title = box.id;
+    frag.querySelector(".mailbox-type").textContent = box.type || "--";
+    frag.querySelector(".mailbox-owner").appendChild(ownerNode(box));
     link.href = "#/mailbox/" + encodeURIComponent(box.id);
     const stateCell = frag.querySelector(".mailbox-state");
     stateCell.textContent = box.state || "--";
@@ -655,9 +666,10 @@
   }
 
   function renderThreadHeader(box) {
-    $("mailbox-crumb").textContent = shortId(box.id);
+    const channel = box.type === "channel";
+    $("mailbox-crumb").textContent = boxLabel(box);
     $("mailbox-crumb").title = box.id;
-    $("mailbox-title").textContent = "Mailbox " + shortId(box.id) + " [" + box.state + "]";
+    $("mailbox-title").textContent = (channel ? "" : "Mailbox ") + boxLabel(box) + " [" + box.state + "]";
     $("mailbox-title").title = box.id;
     const exportLink = $("mailbox-export");
     exportLink.href = "/api/mailboxes/" + encodeURIComponent(box.id) + "/export";
@@ -667,7 +679,15 @@
     clearNode(headerEl);
     appendKv(headerEl, "ID", box.id);
     appendKv(headerEl, "Type", box.type);
-    appendKvNode(headerEl, "Owner", sessionLink(box.owner));
+    if (channel) {
+      appendKv(headerEl, "Name", "#" + box.name);
+    }
+    if (box.pruned_at) {
+      const pruned = document.createElement("time");
+      setTimeEl(pruned, box.pruned_at);
+      appendKvNode(headerEl, "Pruned", pruned);
+    }
+    appendKvNode(headerEl, "Owner", ownerNode(box));
     appendKv(headerEl, "Messages", String(box.messages) + (box.unacked ? "  (" + box.unacked + " unacked)" : ""));
 
     const partsEl = $("mailbox-participants");
@@ -903,8 +923,8 @@
         clearNode($("mailbox-header"));
         clearNode($("mailbox-participants"));
         $("mailbox-crumb").textContent = shortId(state.mailboxId);
-        $("mailbox-title").textContent = "Mailbox not found";
-        appendNotice($("mailbox-header"), "ERROR:", "No mailbox " + state.mailboxId + " (" + err.message + ")");
+        $("mailbox-title").textContent = "Channel not found";
+        appendNotice($("mailbox-header"), "ERROR:", "No channel or mailbox " + state.mailboxId + " (" + err.message + ")");
       }
       throw err;
     }
@@ -1406,78 +1426,6 @@
     }
   }
 
-  // ---- Invite machine -------------------------------------------------------
-  // The result lives in #invite-result, which loadSessions never touches, so polls keep it.
-
-  async function copyField(button, input) {
-    input.select();
-    try {
-      await navigator.clipboard.writeText(input.value);
-      button.textContent = "[ COPIED ]";
-    } catch {
-      button.textContent = "[ SELECTED ]";
-    }
-  }
-
-  function showInviteResult(data) {
-    const frag = cloneTemplate("tpl-invite-result");
-    if (data.session) {
-      frag.querySelector(".invite-session").appendChild(sessionLink(data.session));
-    }
-    const url = frag.querySelector(".invite-url");
-    const join = frag.querySelector(".invite-join");
-    url.value = data.url || "";
-    join.value = data.join || "";
-    setTimeEl(frag.querySelector(".invite-expires"), data.expires_at);
-    frag.querySelector(".invite-copy-url").addEventListener("click", function (ev) {
-      copyField(ev.currentTarget, url);
-    });
-    frag.querySelector(".invite-copy-join").addEventListener("click", function (ev) {
-      copyField(ev.currentTarget, join);
-    });
-    $("invite-result").replaceChildren(frag);
-  }
-
-  async function submitInvite(form) {
-    const errEl = $("invite-error");
-    const button = form.querySelector('button[type="submit"]');
-    errEl.hidden = true;
-    clearNode($("invite-result"));
-    const body = { name: $("invite-name").value.trim() };
-    const label = $("invite-label").value.trim();
-    if (label) {
-      body.label = label;
-    }
-    button.disabled = true;
-    try {
-      const resp = await fetch("/api/invites", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(body),
-      });
-      let data = {};
-      try {
-        data = await resp.json();
-      } catch {
-        data = {};
-      }
-      if (resp.status !== 201) {
-        errEl.textContent = "Invite failed: " + (data.code || "HTTP " + resp.status);
-        errEl.hidden = false;
-        return;
-      }
-      showInviteResult(data);
-      form.reset();
-      loadSessions().catch(function () {});
-    } catch {
-      errEl.textContent = "Invite failed: network error";
-      errEl.hidden = false;
-    } finally {
-      button.disabled = false;
-    }
-  }
-
   // ---- Prune dead sessions ---------------------------------------------------
   // The confirm is a <dialog> outside the table, so a poll re-render cannot wipe it.
 
@@ -1717,10 +1665,6 @@
     $("prune-confirm").addEventListener("click", submitPrune);
     $("prune-dialog").addEventListener("close", function () {
       state.pruneTarget = null;
-    });
-    $("invite-form").addEventListener("submit", function (ev) {
-      ev.preventDefault();
-      submitInvite(ev.currentTarget);
     });
     $("search-form").addEventListener("submit", function (ev) {
       ev.preventDefault();
