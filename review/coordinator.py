@@ -14,6 +14,14 @@ class MailboxGone(Exception):
     pass
 
 
+# The a2a plugin (0.5.0) speaks channels only: no reviewer-side tool reaches a temporary mailbox by
+# id, so a launched reviewer cannot answer. The coordinator side still works; the round trip does not.
+REVIEWER_TRANSPORT = False
+UNSUPPORTED = ('review flow unsupported: the a2a plugin (0.5.0) has no reviewer-side way to reach a '
+               'temporary mailbox; a launched reviewer cannot report back (pending a decision to port '
+               'review to channels or restore a legacy path)')
+
+
 @dataclass(frozen=True)
 class LaunchPlan:
     mailbox: str
@@ -31,7 +39,8 @@ def launch_prompt(prompt, head, mailbox):
 
 Mailbox handoff for this review:
 - Expected worktree HEAD (verify with git before reviewing): {head}
-- Temporary mailbox: {mailbox}. Bind this address with the mailbox MCP bind tool.
+- Temporary mailbox: {mailbox}. The a2a plugin cannot reach a temporary mailbox by id. If
+  none of your tools can send to this address, stop and tell the operator; do not improvise.
 - If HEAD matches, send a start notice before reviewing, with data.type `review.started`
   and data.payload `{{"head":"{head}"}}`.
 - Send questions with type `review.question` and blockers with type `review.blocker`.

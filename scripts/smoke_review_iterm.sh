@@ -3,6 +3,9 @@
 # Set A2A_SMOKE_SSH (user@host), A2A_SMOKE_REMOTE_REPO (absolute path), and A2A_SMOKE_ORIGIN (HTTPS origin).
 set -euo pipefail
 umask 077
+# Plugin a2a 0.5.0 speaks channels only: the launched reviewer cannot reach the temporary mailbox.
+printf '%s\n' 'a2a: review flow unsupported: the a2a plugin (0.5.0) has no reviewer-side way to reach a temporary mailbox; see review/README.md.' >&2
+exit 2
 if [[ ${TERM_PROGRAM:-} != iTerm.app ]]; then
     printf '%s\n' 'Run this in an iTerm2 window.' >&2
     exit 2

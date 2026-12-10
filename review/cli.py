@@ -4,9 +4,10 @@ from importlib import import_module
 import json
 import os
 from pathlib import Path
+import sys
 from uuid import UUID
 
-from .coordinator import MailboxGone, Review
+from .coordinator import UNSUPPORTED, MailboxGone, Review
 
 bridge = import_module('plugin.a2a.bridge')
 
@@ -57,7 +58,8 @@ def main():
             plan = review.prepare(cfg.attempt,cfg.reviewer,cfg.head,cfg.review_prompt.read_text(encoding='utf-8'))
             with cfg.launch_prompt.open('x',encoding='utf-8') as output:
                 output.write(plan.prompt)
-            value = {'status':'launch unconfirmed','mailbox':plan.mailbox}
+            print(f'a2a: {UNSUPPORTED}',file=sys.stderr)
+            value = {'status':'launch unconfirmed','mailbox':plan.mailbox,'warning':UNSUPPORTED}
         elif cfg.command == 'poll':
             value = {'status':review.poll(cfg.attempt)}
         else:

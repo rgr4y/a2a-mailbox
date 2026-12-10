@@ -10,9 +10,13 @@ from uuid import uuid4
 
 from a2a import ops
 from review.cli import MailboxApi, bridge
+from review.coordinator import REVIEWER_TRANSPORT, UNSUPPORTED
 
 
 def smoke(origin):
+    if not REVIEWER_TRANSPORT:
+        # Its reviewer half calls the bind and mailbox send tools that plugin a2a 0.5.0 removed.
+        raise SystemExit(f'a2a: {UNSUPPORTED}')
     store = ops.load(Path('state'))
     with TemporaryDirectory(prefix='a2a-review-smoke-') as directory:
         root = Path(directory)
