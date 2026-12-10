@@ -68,7 +68,7 @@ class VersionTest(unittest.TestCase):
         root = PLUGIN.parent
         versions = [json.loads((root / d / 'plugin.json').read_text())['version'] for d in ('.claude-plugin','.codex-plugin')]
         served = re.search(r"'serverInfo':\{[^}]*'version':'([^']+)'",PLUGIN.read_text()).group(1)
-        self.assertEqual(versions + [served],['0.4.0'] * 3)
+        self.assertEqual(versions + [served],['0.4.1'] * 3)
 
     def test_skill_descriptions_have_no_angle_brackets(self):
         # Uploads to claude.ai reject a description that contains XML tags.
