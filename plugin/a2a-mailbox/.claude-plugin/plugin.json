@@ -7,5 +7,7 @@
     "name": "Rob Vella",
     "email": "rob.vella@prestigeinc.com"
   },
+  "homepage": "https://github.com/notarydash/a2a-mailbox",
+  "repository": "https://github.com/notarydash/a2a-mailbox",
   "license": "MIT"
 }
