@@ -6,7 +6,11 @@
   const MAX_PAYLOAD_DEPTH = 8;
   const MAX_PAYLOAD_CHARS = 16384;
 
+  // First entry is the default; any other stored value falls back to it.
+  const THEMES = ["timerd", "classic"];
+
   const DEFAULT_PREFS = {
+    theme: THEMES[0],
     density: "comfortable",
     poll: 10,
     effects: true,
@@ -287,7 +291,8 @@
     }
   }
 
-  // Only known keys survive, so stale prefs (e.g. a retired theme) are dropped.
+  // Only known keys survive, so stale prefs (e.g. marquee) are dropped; an
+  // unknown theme value (e.g. the retired crackware) is reset in loadPrefs.
   function knownPrefs(obj) {
     const out = {};
     if (obj && typeof obj === "object") {
@@ -326,6 +331,9 @@
     }
     const overlay = decodeViewParam();
     Object.assign(merged, knownPrefs(overlay));
+    if (THEMES.indexOf(merged.theme) === -1) {
+      merged.theme = THEMES[0];
+    }
     state.prefs = merged;
     applyPrefs();
   }
@@ -340,9 +348,14 @@
 
   function applyPrefs() {
     const root = document.documentElement;
+    root.setAttribute("data-theme", state.prefs.theme);
     root.setAttribute("data-density", state.prefs.density || "comfortable");
     root.setAttribute("data-effects", state.prefs.effects ? "on" : "off");
 
+    const themeEl = $("set-theme");
+    if (themeEl) {
+      themeEl.value = state.prefs.theme;
+    }
     const densityEl = $("set-density");
     if (densityEl) {
       densityEl.value = state.prefs.density;
@@ -1662,6 +1675,7 @@
     });
 
     $("settings-form").addEventListener("change", function () {
+      state.prefs.theme = $("set-theme").value;
       state.prefs.density = $("set-density").value;
       state.prefs.poll = Number($("set-poll").value) || 10;
       state.prefs.effects = $("set-effects").checked;

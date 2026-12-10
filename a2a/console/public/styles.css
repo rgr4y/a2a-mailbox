@@ -1,9 +1,13 @@
 /* ==========================================================================
    A2A Mailbox // Operator Console Styles
-   Theme: Terminal Noir / Phosphor (single theme)
+   Themes (data-theme on <html>, chosen in Settings, kept in localStorage):
+     timerd (default) - the tool-timerd dashboard look; the block at the
+       end of this file, scoped :root:not([data-theme="classic"]) so it
+       also applies before app.js sets the attribute
+     classic - Terminal Noir / Phosphor; every rule above that block
    Densities: compact, comfortable (default), spacious
    Effects: data-effects="off" and prefers-reduced-motion stop the cursor
-   blink and hide the scanlines
+   blink / live dot pulse and hide the scanlines
    ========================================================================== */
 
 @font-face {
@@ -1122,4 +1126,573 @@ dialog form[method="dialog"] {
   body::before {
     display: none;
   }
+}
+
+/* ==========================================================================
+   Theme: timerd (default) - the tool-timerd dashboard look
+   Flat slate panels, sky accent, lowercase chrome, a pulsing live dot.
+   Every rule here outranks the classic rules above (the scope adds two
+   selectors), so a state classic styles (hover, active, disabled, effects
+   off) is restated here when this block touches the same property.
+   Density tokens are set per density below, never in the block itself,
+   or they would override [data-density].
+   ========================================================================== */
+
+:root:not([data-theme="classic"]) {
+  --bg-void: #0b0e14;
+  --bg-surface: #11151e;
+  --bg-elevated: #151a25;
+  --bg-hover: #1f2738;
+  --bg-open: #1a2130;
+
+  --line: #1e2533;
+  --line-hover: #2c3648;
+  --line-soft: #161b26;
+
+  --ink: #c9d1e0;
+  --ink-dim: #6b7690;
+  --ink-muted: #6b7690;
+  /* Text on a filled tag or button (warn, bad, ok fills) */
+  --ink-on-fill: #000;
+
+  --accent: #7dd3fc;
+  --accent-deep: #38bdf8;
+  --accent-soft: rgba(125, 211, 252, 0.08);
+  --accent-glow: rgba(125, 211, 252, 0.33);
+
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --info: #60a5fa;
+  --link: #7dd3fc;
+  --link-hover: #bae6fd;
+
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  --display: var(--mono);
+
+  --fs-base: 13px;
+  --fs-sm: 12px;
+  --fs-xs: 11px;
+  --chrome-fs: 13px;
+  --label-fs: 11px;
+  --lh-base: 1.4;
+  --track: 1.2px;
+
+  --radius: 6px;
+  --radius-panel: 10px;
+  --radius-tag: 3px;
+
+  /* ----- densities ----- */
+  &[data-density="compact"] {
+    --cell-py: 2px;
+    --cell-px: 5px;
+    --panel-pad: 8px;
+    --gap: 8px;
+  }
+
+  &,
+  &[data-density="comfortable"] {
+    --cell-py: 4px;
+    --cell-px: 6px;
+    --panel-pad: 10px 12px;
+    --gap: 10px;
+  }
+
+  &[data-density="spacious"] {
+    --cell-py: 7px;
+    --cell-px: 10px;
+    --panel-pad: 16px;
+    --gap: 14px;
+  }
+
+  /* ----- base ----- */
+  & body {
+    background: var(--bg-void);
+    -webkit-font-smoothing: auto;
+  }
+
+  & body::before {
+    display: none;
+  }
+
+  & a {
+    text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
+  }
+
+  & kbd {
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--accent);
+  }
+
+  /* Chrome type: lowercase like tool-timerd; section headings stay small caps.
+     Form labels keep their case: "Type FLUSH to confirm" must read as typed. */
+  & h2,
+  & h3,
+  & label,
+  & summary,
+  & .btn,
+  & .tab,
+  & .status-label,
+  & .alert-level,
+  & .receipt-state,
+  & .masthead-role,
+  & table.data thead th {
+    text-transform: lowercase;
+    letter-spacing: 0;
+    font-weight: 400;
+  }
+
+  & label,
+  & summary {
+    text-transform: none;
+  }
+
+  & h2,
+  & h3 {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: var(--track);
+    color: var(--ink-dim);
+  }
+
+  & h3 {
+    font-size: 10px;
+    letter-spacing: 1px;
+  }
+
+  & #flush-title,
+  & #prune-title,
+  & #shortcuts-title,
+  & #about-title,
+  & #settings-title {
+    color: var(--ink);
+  }
+
+  /* ----- buttons & controls ----- */
+  & .btn {
+    gap: 6px;
+    padding: 4px 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg-surface);
+    color: var(--ink);
+    font-size: var(--chrome-fs);
+    box-shadow: none;
+  }
+
+  & .btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--line-hover);
+    color: var(--ink);
+  }
+
+  & .btn:focus-visible {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent-glow);
+  }
+
+  & .btn:active,
+  & .btn.is-active,
+  & .btn[aria-pressed="true"] {
+    background: var(--bg-surface);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  & form .btn[type="submit"] {
+    padding: 4px 12px;
+    background: var(--bg-surface);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 400;
+  }
+
+  & form .btn[type="submit"]:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+    box-shadow: none;
+  }
+
+  & form .btn[type="submit"]:active {
+    background: var(--accent-glow);
+  }
+
+  & .btn-danger {
+    border-color: color-mix(in srgb, var(--bad) 55%, transparent);
+    color: var(--bad);
+  }
+
+  & .btn-danger:hover,
+  & .btn-danger:active {
+    background: var(--bad);
+    border-color: var(--bad);
+    color: var(--ink-on-fill);
+  }
+
+  & .btn:disabled {
+    opacity: 0.4;
+  }
+
+  & input[type="text"],
+  & input[type="password"],
+  & input[type="search"],
+  & input[type="number"],
+  & select {
+    padding: 4px 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg-surface);
+    color: var(--ink);
+    font-size: var(--fs-base);
+  }
+
+  & input:focus,
+  & select:focus {
+    border-color: var(--accent);
+    box-shadow: none;
+  }
+
+  /* ----- panels ----- */
+  & .panel,
+  & .page,
+  & .drawer,
+  & dialog {
+    background: var(--bg-surface);
+    backdrop-filter: none;
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+  }
+
+  & .page:hover {
+    border-color: var(--line);
+  }
+
+  & .ascii-frame {
+    border-radius: var(--radius);
+    background: var(--bg-void);
+  }
+
+  & #login-form {
+    padding: 16px;
+    gap: 10px;
+    background: var(--bg-surface);
+  }
+
+  & .error,
+  & .ok {
+    border-radius: var(--radius);
+  }
+
+  & .error {
+    border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+    background: color-mix(in srgb, var(--bad) 10%, transparent);
+  }
+
+  & .ok {
+    border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+    background: color-mix(in srgb, var(--ok) 8%, transparent);
+  }
+
+  /* ----- header: wordmark, live dot, chips ----- */
+  & .masthead {
+    gap: 10px 8px;
+    padding: 12px 16px 6px;
+    background: var(--bg-void);
+    border-bottom: 0;
+  }
+
+  & .wordmark {
+    font-family: var(--mono);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+
+  /* The block cursor becomes tool-timerd's live dot, before the wordmark */
+  & .cursor {
+    order: -1;
+    width: 9px;
+    height: 9px;
+    margin: 0;
+    border-radius: 50%;
+    background: var(--ok);
+    animation: timerd-pulse 1.6s infinite;
+  }
+
+  &[data-effects="off"] .cursor {
+    animation: none;
+  }
+
+  & .masthead-actions {
+    gap: 6px;
+  }
+
+  & .masthead-role {
+    margin-right: 6px;
+    color: var(--ink-dim);
+  }
+
+  & .status-bar {
+    gap: 6px 18px;
+    padding: 0 16px 10px;
+    background: var(--bg-void);
+    border-bottom: 1px solid var(--line);
+    font-size: var(--fs-base);
+  }
+
+  & .status-item,
+  & .status-item > :not(.status-label) {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  & #status-api {
+    color: var(--ok);
+  }
+
+  & .status-label {
+    margin-right: 0;
+    color: var(--ink-dim);
+    font-size: var(--fs-base);
+    font-weight: 400;
+  }
+
+  & .status-label::after {
+    content: none;
+  }
+
+  /* ----- tabs: tool-timerd toggle buttons ----- */
+  & .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 12px 16px 0;
+    background: transparent;
+    border-bottom: 0;
+  }
+
+  & .tab {
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg-surface);
+    color: var(--ink-dim);
+    font-size: var(--chrome-fs);
+  }
+
+  & .tab::before {
+    content: none;
+  }
+
+  & .tab:hover {
+    background: var(--bg-hover);
+    color: var(--ink);
+  }
+
+  & .tab.is-active,
+  & .tab[aria-current="page"] {
+    background: var(--bg-surface);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* ----- pages ----- */
+  & #pages {
+    padding: 12px 16px 24px;
+    gap: 12px;
+  }
+
+  & .page > h2,
+  & .page > div > h2 {
+    margin: 0 0 10px;
+  }
+
+  & .page > h2::before,
+  & .page > div > h2::before,
+  & .page > h2::after,
+  & .page > div > h2::after {
+    content: none;
+  }
+
+  & .toolbar label,
+  & .toolbar-note,
+  & .crumb-path {
+    color: var(--ink-dim);
+    font-size: var(--fs-base);
+  }
+
+  /* ----- tables ----- */
+  & table.data + h3 {
+    margin-top: 18px;
+  }
+
+  & table.data {
+    font-size: var(--fs-base);
+    border: 0;
+  }
+
+  & table.data thead th {
+    background: var(--bg-surface);
+    color: var(--ink-dim);
+    font-size: 11px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  & table.data td,
+  & table.data tbody th {
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  & table.data tbody th {
+    color: var(--ink-dim);
+    font-weight: 400;
+  }
+
+  & table.data tbody tr:hover {
+    background: var(--bg-hover);
+  }
+
+  & table.data tbody tr.mailbox-row:hover {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  & table.data tbody tr.is-selected {
+    background: var(--bg-open);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  /* ----- alerts & notices ----- */
+  & .alert-row,
+  & .notice {
+    border-radius: var(--radius);
+    background: var(--bg-elevated);
+  }
+
+  & .alert-row {
+    border-left-width: 3px;
+  }
+
+  & .notice-audit-missing {
+    border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+  }
+
+  & .danger-zone {
+    border-top-color: color-mix(in srgb, var(--bad) 45%, transparent);
+  }
+
+  /* ----- thread, messages, search hits: tool-timerd feed rows ----- */
+  & .log-pane {
+    padding: 8px;
+    border-radius: var(--radius);
+    background: var(--bg-void);
+  }
+
+  & .message-card,
+  & .search-hit {
+    padding: 8px 10px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-soft);
+    border-left: 3px solid transparent;
+    border-radius: var(--radius);
+  }
+
+  & .message-card:hover,
+  & .search-hit:hover {
+    background: var(--bg-hover);
+    border-color: var(--line-soft);
+    border-left-color: var(--accent);
+  }
+
+  /* No line-by-line print: a short flash, like a new feed row */
+  & .message-card.is-new {
+    animation: msg-arrive 1.2s ease-out both;
+  }
+
+  & .message-head {
+    font-size: var(--fs-sm);
+  }
+
+  & .message-sender {
+    font-size: var(--fs-base);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  & .message-body,
+  & .hit-snippet {
+    font-size: var(--fs-base);
+  }
+
+  & .message-payload {
+    border-top-color: var(--line);
+  }
+
+  & .message-payload summary {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+
+  & .message-payload-body {
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    color: var(--ink);
+    font-size: var(--fs-sm);
+    line-height: 1.45;
+  }
+
+  /* Tags: tool-timerd's small filled labels */
+  & .receipt-pill {
+    padding: 0 5px;
+    border-radius: var(--radius-tag);
+    background: var(--line);
+    color: var(--ink);
+    font-size: 10px;
+  }
+
+  & .hostile-badge {
+    padding: 0 5px;
+    border: 0;
+    border-radius: var(--radius-tag);
+    background: var(--warn);
+    color: var(--ink-on-fill);
+    font-size: 10px;
+  }
+
+  /* ----- sparkline ----- */
+  & .spark {
+    border-radius: var(--radius);
+    background: var(--bg-void);
+  }
+
+  & .spark-bar {
+    border-radius: 2px 2px 0 0;
+    background: color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+
+  /* ----- drawer & dialogs ----- */
+  & .drawer {
+    border-width: 0 0 0 1px;
+    border-radius: 0;
+  }
+
+  & dialog {
+    padding: 14px 16px;
+  }
+
+  & dialog::backdrop {
+    background: color-mix(in srgb, var(--bg-void) 80%, transparent);
+  }
+
+  & ::selection {
+    background: var(--accent-glow);
+  }
+}
+
+@keyframes timerd-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.53); }
+  70% { box-shadow: 0 0 0 8px rgba(74, 222, 128, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
 }

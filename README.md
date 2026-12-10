@@ -163,7 +163,7 @@ An opt-in web UI (`a2a/console/`) for inspecting live mailboxes, messages, sessi
 - **Default port:** `127.0.0.1:8092` (opt-in Compose service `console` under `profiles: [console]`; bare `docker compose up -d --build` stays API-only).
 - **Authentication:** operator tokens issued via `python -m a2a.console issue FILE` (exchanged for an `HttpOnly; Secure; SameSite=Strict` session cookie), plus optional `A2A_CONSOLE_TAILSCALE_LOGINS` second factor.
 - **Hostile message safety:** message bodies are rendered strictly via `textContent` with visible `⟨U+XXXX⟩` tokens and badges for bidi/zero-width/control characters, zero inline CSS/JS, and strict CSP.
-- **Look:** one theme, Terminal Noir / Phosphor (green-on-black, JetBrains Mono UI, VT323 wordmark). Fonts are self-hosted from `a2a/console/public/fonts/` under the SIL OFL; the page makes no external requests. Settings offer density (compact, comfortable, spacious) and an effects switch for the scanlines and cursor blink; `prefers-reduced-motion` turns both off.
+- **Look:** two themes, picked in Settings and kept in the browser's localStorage. **Timerd** (default) is the tool-timerd dashboard look: flat slate panels, sky accent, system monospace, a pulsing live dot. **Classic** is Terminal Noir / Phosphor: green-on-black, JetBrains Mono UI, VT323 wordmark, scanlines. Fonts are self-hosted from `a2a/console/public/fonts/` under the SIL OFL; the page makes no external requests. Settings also offer density (compact, comfortable, spacious) and an effects switch for the scanlines, cursor blink and live-dot pulse; `prefers-reduced-motion` turns them off.
 
 ### Usage & Scripts
 

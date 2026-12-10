@@ -204,7 +204,18 @@ class ConsoleBrowserTest(unittest.TestCase):
             page.wait_for_selector('#app-view:not([hidden])')
             page.wait_for_selector('#mailbox-list tr')
 
-            # Single Phosphor theme: JetBrains Mono is the body font and is self-hosted
+            # Default theme is timerd (system monospace first, like tool-timerd)
+            self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), 'timerd')
+            body_font = page.evaluate('getComputedStyle(document.body).fontFamily')
+            self.assertTrue(body_font.startswith('ui-monospace'), body_font)
+
+            # Classic (Phosphor) is chosen in Settings, persists in localStorage and
+            # uses the self-hosted JetBrains Mono
+            page.click('#open-settings')
+            page.select_option('#set-theme', 'classic')
+            self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), 'classic')
+            self.assertEqual(
+                page.evaluate("JSON.parse(localStorage.getItem('a2a_console_prefs_v1')).theme"), 'classic')
             body_font = page.evaluate('getComputedStyle(document.body).fontFamily')
             self.assertTrue(body_font.startswith('"JetBrains Mono"'), body_font)
             loaded = page.evaluate(
@@ -213,7 +224,9 @@ class ConsoleBrowserTest(unittest.TestCase):
                 ".map(f => f.weight); }"
             )
             self.assertIn('400', loaded)
-            self.assertFalse(page.evaluate("document.documentElement.hasAttribute('data-theme')"))
+            page.select_option('#set-theme', 'timerd')
+            page.click('#close-settings')
+            self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), 'timerd')
             state_cell = page.locator('#mailbox-list .mailbox-state').first
             self.assertEqual(state_cell.get_attribute('data-state'), state_cell.text_content())
 

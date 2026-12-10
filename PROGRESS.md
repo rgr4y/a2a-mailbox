@@ -208,3 +208,19 @@
   - `ops` prune and flush write no audit rows.
   - Bulk prune audits a count, not IDs.
   - The bulk confirm lists the dead sessions from the last poll.
+
+## 2026-12-09 — Console themes: tool-timerd look as default, Phosphor kept as "classic"
+
+- **Outcome:** branch `console-themes` (from `main`). The console now has two themes, set by `data-theme` on `<html>`, chosen in Settings (`#set-theme`) and stored in the existing localStorage prefs (`theme`).
+  - **timerd (default):** the `~/workspace/tool-timerd` dashboard look: flat `#0b0e14` / `#11151e` panels, `#7dd3fc` accent, `ui-monospace` stack, lowercase chrome, toggle-button tabs, chip-style status line. The block cursor becomes a pulsing live dot. The timerd densities are tighter.
+  - **classic:** the previous Terminal Noir / Phosphor look, unchanged. Every existing rule was left as it was.
+  - **CSS:** the timerd look is one block appended to `styles.css`, scoped `:root:not([data-theme="classic"])`. So it applies before app.js runs (the login view included), and the diff against existing rules is append-only to merge cleanly with `channels`.
+  - **JS:** `theme` in `DEFAULT_PREFS`. An unknown value (e.g. the retired `crackware`, or one from `?view=`) falls back to timerd. The theme stays client-only: server `defaults` still drop `theme`.
+  - **Behaviour:** no other change; same views, routes and API calls. Button labels keep their `[ BRACKET ]` text in both themes (timerd lowercases them via CSS). Form labels keep their case, so "Type FLUSH to confirm" stays readable.
+- **Changed files:** `a2a/console/public/{styles.css,app.js,index.html}`, `tests/test_console_browser.py` (asserts the default theme, then switches to classic and checks persistence and the JetBrains Mono load), `README.md`.
+- **Verification:**
+  - `npm run lint` clean.
+  - `python3 -m unittest discover -s tests -p 'test_console*.py'`: 74 tests, browser tests ran with playwright and passed. One failure: `ContentionTest` ("disk I/O error"). It also fails on a clean `main` checkout in this environment, so it predates this change.
+  - Screenshots of every view, the drawer and the dialogs in both themes. Classic pixel-diffed against `main`: differences only in random IDs, timestamps, input focus timing and the new Theme select.
+  - Also checked compact density with effects off in timerd, and that a stale `crackware` theme falls back to timerd.
+- **Follow-up:** `[ BRACKET ]` button text and ASCII frames (login, About) are markup/JS strings, so they show in both themes. Theming them would mean touching strings the `channels` branch edits.
