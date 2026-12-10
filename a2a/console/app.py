@@ -6,7 +6,6 @@ import http.client
 import json
 import os
 import re
-import secrets
 import stat
 import time
 import urllib.error
@@ -138,16 +137,14 @@ def _read_flush_body(env):
     return {'confirm': 'FLUSH'} if data == {'confirm': 'FLUSH'} else None
 
 
-def _call_mailbox(mailbox_url, token, method, path, body=None, *, idempotent=False, timeout=MAILBOX_TIMEOUT_S):
+def _call_mailbox(mailbox_url, token, method, path, body=None, *, timeout=MAILBOX_TIMEOUT_S):
     """Returns (status, json_dict) from the mailbox, or (502, mailbox_unreachable). Never logs.
-    A 204 comes back as (204, {}). idempotent=True sends a fresh Idempotency-Key."""
+    A 204 comes back as (204, {})."""
     headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json'}
     data = None
     if body is not None:
         data = json.dumps(body, separators=(',', ':')).encode('utf-8')
         headers['Content-Type'] = 'application/json'
-    if idempotent:
-        headers['Idempotency-Key'] = secrets.token_urlsafe(16)[:128]
     req = urllib.request.Request(mailbox_url.rstrip('/') + path, data=data, method=method, headers=headers)
     try:
         try:

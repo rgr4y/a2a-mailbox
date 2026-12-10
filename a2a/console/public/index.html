@@ -193,7 +193,7 @@
     <h2 id="flush-title">Flush database</h2>
     <div id="flush-ask">
       <p class="prune-warning">This deletes every session, mailbox and message in the mailbox database, admins and this console's own session included. It cannot be undone.</p>
-      <p>Every session must rejoin its channels with <code>/a2a:join</code>. The console's prune stops working until <code>./init.sh</code> is re-run on the mailbox host. The audit log is kept.</p>
+      <p>Channels and nicks go with it: every client must register and rejoin. The console's prune stops working until <code>./init.sh</code> is re-run on the mailbox host. The audit log is kept.</p>
       <label for="flush-typed">Type FLUSH to confirm</label>
       <input id="flush-typed" type="text" autocomplete="off" spellcheck="false">
       <p id="flush-error" class="error" role="alert" hidden></p>
@@ -204,7 +204,7 @@
     </div>
     <div id="flush-result" hidden>
       <p id="flush-counts"></p>
-      <p>Every session must rejoin. Re-run <code>./init.sh</code> on the mailbox host to restore the console's prune. The audit log is kept.</p>
+      <p>Every client must register and rejoin. Re-run <code>./init.sh</code> on the mailbox host to restore the console's prune. The audit log is kept.</p>
       <div class="dialog-actions">
         <button type="button" class="btn" id="flush-close">[ CLOSE ]</button>
       </div>
