@@ -331,6 +331,31 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.request('DELETE','/sessions/dead'),(404,{'code':'not_found'}))
         self.assertEqual(self.sessions(),['a','b','c','invited'])
 
+    def mailbox_ids(self):
+        with closing(registry.connect(self.store.path)) as db:
+            return {r[0] for r in db.execute('SELECT id FROM mailboxes')}
+
+    def test_delete_mailbox_removes_any_type_with_its_contents_and_is_admin_only(self):
+        self.make_admin()
+        _, box = self.request('POST','/mailboxes','b',key='k1',body={'type':'temporary','participants':['c']})
+        self.request('POST',f'/mailboxes/{box["id"]}/messages','c',key='m1',body={'text':'hi'})
+        _, sticky = self.request('POST','/mailboxes','c',key='k2',body={'type':'sticky'})
+        chan = self.channel('ghost','b')
+        self.assertEqual(self.request('DELETE',f'/mailboxes/{box["id"]}','b'),(403,{'code':'forbidden'}))
+        self.assertEqual(self.request('DELETE',f'/mailboxes/{box["id"]}',None),(401,{'code':'unauthenticated'}))
+        self.assertEqual(self.raw('DELETE',f'/mailboxes/{box["id"]}?x=1')[0],400)
+        for target in (box, sticky, chan):
+            status, headers, body = self.raw('DELETE',f'/mailboxes/{target["id"]}')
+            self.assertEqual((status, body),(204, b''))
+            self.assertNotIn(target['id'],self.mailbox_ids())
+        self.assertEqual(self.audit[-1],{'actor':'a','action':'delete_mailbox','target':chan['id'],'outcome':'204'})
+        self.assertEqual(self.request('DELETE',f'/mailboxes/{box["id"]}'),(404,{'code':'not_found'}))
+        with closing(registry.connect(self.store.path)) as db:
+            for table in ('messages','participants','receipts','write_results'):
+                self.assertEqual(db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0],0,table)
+        self.assertEqual(self.sessions(),['a','b','c'])  # sessions are untouched
+        self.assertEqual(self.channel('ghost','b',key='c2')['name'],'ghost')  # the name is free again
+
     def test_bulk_prune_skips_active_sessions_and_caller(self):
         self.make_admin()
         self.add_session('dead1')

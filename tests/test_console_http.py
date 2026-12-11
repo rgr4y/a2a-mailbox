@@ -424,7 +424,7 @@ class ConsolePruneTest(AdminWriteBase):
             config={'origin': self.origin, 'mailbox_url': self.stub.url, 'tailscale_logins': ['rob@example.com']},
             logger=self.logger,
         )
-        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead'):
+        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead', '/api/mailboxes/box1/delete'):
             st, h, body = self._post(path, app=ts_app)
             self.assertEqual((st, json.loads(body)['code']), (403, 'forbidden'), path)
             st, h, body = self._post(path, cookie=False)
@@ -439,7 +439,7 @@ class ConsolePruneTest(AdminWriteBase):
                 self.assertEqual((st, json.loads(body)['code']), (400, 'bad_request'), (path, ctype, raw))
             st, _, _ = self._post(path, method='GET')
             self.assertEqual(st, 405, path)
-        for bad in ('/api/sessions/bad%20id/prune', '/api/sessions/a.b/prune'):
+        for bad in ('/api/sessions/bad%20id/prune', '/api/sessions/a.b/prune', '/api/mailboxes/a.b/delete'):
             st, _, body = self._post(bad)
             self.assertEqual((st, json.loads(body)['code']), (400, 'bad_request'), bad)
         self.assertEqual(self.stub.calls, [])
@@ -457,6 +457,18 @@ class ConsolePruneTest(AdminWriteBase):
             st, _, body = self._post('/api/sessions/old-laptop/prune')
             self.assertEqual((st, json.loads(body)), (status, {'code': code}))
 
+    def test_delete_mailbox_proxies_delete(self):
+        st, h, body = self._post('/api/mailboxes/JJzq4yBw-I37d/delete')
+        self.assertEqual((st, json.loads(body)), (200, {'deleted': 'JJzq4yBw-I37d'}))
+        self._assert_security_headers(h)
+        call, = self.stub.calls
+        self.assertEqual((call['method'], call['path'], call['body']), ('DELETE', '/v1/mailboxes/JJzq4yBw-I37d', None))
+        self.assertEqual(call['authorization'], 'Bearer ' + self.mailbox_token)
+        self.assertIsNone(call['key'])
+        self.stub.status, self.stub.payload = 404, {'code': 'not_found'}
+        st, _, body = self._post('/api/mailboxes/JJzq4yBw-I37d/delete')
+        self.assertEqual((st, json.loads(body)), (404, {'code': 'not_found'}))
+
     def test_prune_dead_proxies_bulk_prune(self):
         self.stub.status, self.stub.payload = 200, {'pruned': ['a1', 'b2']}
         st, h, body = self._post('/api/sessions/prune-dead')
@@ -468,7 +480,7 @@ class ConsolePruneTest(AdminWriteBase):
         self.assertEqual(call['authorization'], 'Bearer ' + self.mailbox_token)
 
     def test_prune_admin_failures_map_to_admin_unavailable(self):
-        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead'):
+        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead', '/api/mailboxes/box1/delete'):
             for status, code in ((401, 'unauthenticated'), (403, 'forbidden')):
                 self.stub.status, self.stub.payload = status, {'code': code}
                 st, h, body = self._post(path)
@@ -476,19 +488,19 @@ class ConsolePruneTest(AdminWriteBase):
                 self._assert_security_headers(h)
         (self.console_dir / 'mailbox.token').unlink()
         calls = len(self.stub.calls)
-        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead'):
+        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead', '/api/mailboxes/box1/delete'):
             st, _, body = self._post(path)
             self.assertEqual((st, json.loads(body)['code']), (503, 'admin_unavailable'), path)
         self.assertEqual(len(self.stub.calls), calls)
         self.stub.close()
         self._write_token()
-        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead'):
+        for path in ('/api/sessions/old/prune', '/api/sessions/prune-dead', '/api/mailboxes/box1/delete'):
             st, _, body = self._post(path)
             self.assertEqual((st, json.loads(body)['code']), (502, 'mailbox_unreachable'), path)
         logs = self.log_buf.getvalue()
         self.assertNotIn(self.mailbox_token, logs)
         routes = {json.loads(line).get('route') for line in logs.splitlines()}
-        self.assertTrue({'prune_session', 'prune_dead'} <= routes, routes)
+        self.assertTrue({'prune_session', 'prune_dead', 'delete_mailbox'} <= routes, routes)
 
     def test_mailbox_token_must_be_a_private_regular_file(self):
         path = self.console_dir / 'mailbox.token'

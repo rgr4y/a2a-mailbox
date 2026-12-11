@@ -411,6 +411,41 @@ class ConsoleBrowserTest(unittest.TestCase):
             browser.close()
         self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
 
+    def test_delete_mailbox_from_thread_against_real_mailbox_api(self):
+        with self._db() as db, db:
+            identity.register(db, identity.Identity('console', 'console'), admin=True)
+            console_token = identity.issue(db, 'console')
+        store = delivery.Store(self.state_dir / 'mail.sqlite', b'k' * 32)
+        mailbox_url = self._serve(mailbox_http.application(store, audit=lambda event: None))
+        (self.console_dir / 'mailbox.token').write_text(console_token + '\n', encoding='ascii')
+        os.chmod(self.console_dir / 'mailbox.token', 0o600)
+        base = self._serve(console_app.application(
+            state_dir=self.state_dir, console_dir=self.console_dir, config={'mailbox_url': mailbox_url}))
+        page_errors = []
+        box_id = self.box['id']
+        with sync_playwright() as p:
+            browser, page = self._browser(p)
+            page.on('pageerror', lambda e: page_errors.append(str(e)))
+            self._login(page, base)
+            page.goto(f'{base}/#/mailbox/{box_id}', wait_until='domcontentloaded')
+            page.wait_for_selector('.message-card')
+            # Cancel keeps it.
+            page.click('#mailbox-delete')
+            self.assertIn(box_id, page.text_content('#delete-text'))
+            page.click('#delete-cancel')
+            self.assertFalse(page.locator('#delete-dialog').is_visible())
+            # Confirm deletes it and goes back to the list, which no longer shows it.
+            page.click('#mailbox-delete')
+            page.click('#delete-confirm')
+            page.wait_for_url(f'{base}/#/mailbox')
+            page.wait_for_selector('#mailbox-list-view:not([hidden])')
+            self.assertEqual(page.locator(f'#mailbox-list a[href*="{box_id}"]').count(), 0)
+            browser.close()
+        with self._db() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM mailboxes WHERE id=?', (box_id,)).fetchone())
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM messages').fetchone()[0], 0)
+        self.assertEqual(page_errors, [], f'Page errors: {page_errors}')
+
     def test_session_and_mailbox_ids_are_links(self):
         store = delivery.Store(self.state_dir / 'mail.sqlite', b'k' * 32)
         with self._db() as db, db:

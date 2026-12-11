@@ -1,7 +1,7 @@
 """WSGI application for the A2A mailbox operator console.
 
 Read-only except the admin writes (POST /api/sessions/{id}/prune,
-/api/sessions/prune-dead and /api/flush), which proxy to the mailbox admin API with console/mailbox.token."""
+/api/sessions/prune-dead, /api/mailboxes/{id}/delete and /api/flush), which proxy to the mailbox admin API with console/mailbox.token."""
 import http.client
 import json
 import os
@@ -71,6 +71,7 @@ MAILBOX_ITEM_RE = re.compile(r'^/api/mailboxes/([^/]+)$')
 MAILBOX_MSGS_RE = re.compile(r'^/api/mailboxes/([^/]+)/messages$')
 MAILBOX_EXPORT_RE = re.compile(r'^/api/mailboxes/([^/]+)/export$')
 SESSION_PRUNE_RE = re.compile(r'^/api/sessions/([^/]+)/prune$')
+MAILBOX_DELETE_RE = re.compile(r'^/api/mailboxes/([^/]+)/delete$')
 PRUNE_DEAD_PATH = '/api/sessions/prune-dead'
 SAFE_FILENAME_RE = re.compile(r'[^A-Za-z0-9._-]+')
 LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
@@ -677,6 +678,21 @@ def application(*, state_dir, console_dir, config=None, logger=None):
                     env, start_response,
                     lambda e: {} if ID_RE.fullmatch(session_id) and _read_empty_body(e) else None,
                     prune_one, 'admin_unavailable')
+                return resp
+
+            m_delete = MAILBOX_DELETE_RE.match(path_info)
+            if m_delete:
+                route_name = 'delete_mailbox'
+                mailbox_id = m_delete.group(1)  # raw path segment: only a bare identifier is forwarded
+
+                def delete_one(token, body):
+                    st, payload = _call_mailbox(cfg['mailbox_url'], token, 'DELETE', '/v1/mailboxes/' + mailbox_id)
+                    return (200, {'deleted': mailbox_id}) if st == 204 else (st, payload)
+
+                status, op_label, resp = _admin_write(
+                    env, start_response,
+                    lambda e: {} if ID_RE.fullmatch(mailbox_id) and _read_empty_body(e) else None,
+                    delete_one, 'admin_unavailable')
                 return resp
 
             # All other /api/* routes require GET + Tailscale (if configured) + valid session cookie

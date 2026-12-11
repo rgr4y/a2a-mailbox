@@ -36,6 +36,7 @@
     selectedRowIdx: -1,
     dead: { count: 0, ids: [] },
     pruneTarget: null,
+    threadBox: null,
     prefs: Object.assign({}, DEFAULT_PREFS),
   };
 
@@ -679,6 +680,7 @@
   }
 
   function renderThreadHeader(box) {
+    state.threadBox = box;
     const channel = box.type === "channel";
     $("mailbox-crumb").textContent = boxLabel(box);
     $("mailbox-crumb").title = box.id;
@@ -1502,6 +1504,63 @@
     }
   }
 
+  // ---- Delete one mailbox or channel (thread view) -----------------------------
+
+  function openDeleteMailbox() {
+    const box = state.threadBox;
+    if (!box) {
+      return;
+    }
+    $("delete-title").textContent = box.type === "channel" ? "Delete channel" : "Delete mailbox";
+    $("delete-text").textContent = "Delete " + boxLabel(box) + " (" + box.type + ", " + box.id + ")?";
+    $("mailbox-delete-error").hidden = true;
+    $("delete-dialog").showModal();
+    $("delete-cancel").focus();
+  }
+
+  async function submitDeleteMailbox() {
+    const box = state.threadBox;
+    const errEl = $("mailbox-delete-error");
+    const button = $("delete-confirm");
+    if (!box) {
+      return;
+    }
+    button.disabled = true;
+    let ok = false;
+    try {
+      const resp = await fetch("/api/mailboxes/" + encodeURIComponent(box.id) + "/delete", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: "{}",
+      });
+      let data = {};
+      try {
+        data = await resp.json();
+      } catch {
+        data = {};
+      }
+      if (resp.status === 401) {
+        showLogin();
+        return;
+      }
+      ok = resp.ok;
+      if (!ok) {
+        errEl.textContent = "Delete failed: " + (data.code || "HTTP " + resp.status);
+        errEl.hidden = false;
+      }
+    } catch {
+      errEl.textContent = "Delete failed: network error";
+      errEl.hidden = false;
+    } finally {
+      button.disabled = false;
+      $("delete-dialog").close();
+    }
+    if (ok) {
+      window.location.hash = "#/mailbox";
+    }
+  }
+
   // ---- Flush database (Settings drawer) ---------------------------------------
   // Typed confirm: the button stays disabled until the operator types FLUSH.
 
@@ -1680,6 +1739,11 @@
     $("prune-dialog").addEventListener("close", function () {
       state.pruneTarget = null;
     });
+    $("mailbox-delete").addEventListener("click", openDeleteMailbox);
+    $("delete-cancel").addEventListener("click", function () {
+      $("delete-dialog").close();
+    });
+    $("delete-confirm").addEventListener("click", submitDeleteMailbox);
     $("search-form").addEventListener("submit", function (ev) {
       ev.preventDefault();
       loadSearch();

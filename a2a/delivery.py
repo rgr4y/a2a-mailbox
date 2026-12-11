@@ -253,6 +253,16 @@ def delete_session(db, session):
     return db.execute('DELETE FROM logical_sessions WHERE id=:s', {'s': session}).rowcount == 1
 
 
+def delete_mailbox(db, mailbox):
+    """Delete one mailbox of any type, channels included, with everything in it: messages, their
+    receipts, participant/member rows and idempotency results (all ON DELETE CASCADE); create keys
+    that pointed at it are set NULL. A deleted channel's name is free again. The caller holds
+    BEGIN IMMEDIATE. Returns whether a mailbox was deleted."""
+    if not db.in_transaction:
+        raise RuntimeError('mailbox deletion requires a transaction')
+    return db.execute('DELETE FROM mailboxes WHERE id=?', (mailbox,)).rowcount == 1
+
+
 def flush(db):
     """Delete every row of every table in the mail DB, schema kept. The caller holds BEGIN IMMEDIATE.
     Tables come from sqlite_master so future ones are covered. Foreign keys are checked at commit,

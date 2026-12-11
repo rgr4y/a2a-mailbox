@@ -57,6 +57,8 @@ Replace the uppercase labels with registered IDs. `register` exits 3 (prints `ex
 
 To delete sessions that hold no unrevoked credential and no pending invite (revoked, or invited and the invite expired unused), use the console's Sessions tab (**PRUNE** per row, **PRUNE ALL DEAD**), or `ops prune-session SESSION` (prints `pruned SESSION`; exits 4 `unknown`, 5 `active` for an active credential or pending invite) and `ops prune-dead` (one `pruned SESSION` line each, then a count). Pruning is permanent: it removes the session's credentials, grants, expired invites, the mailboxes it owns with every message in them, and the messages it sent to other sessions' mailboxes (with their receipts). A session invited less than 60 minutes ago is left alone until its invite is used or expires. The API routes are admin-only `DELETE /v1/sessions/{id}` and `POST /v1/sessions/prune` (see `contract/v1/README.md`).
 
+To delete one channel or mailbox of any type or state (a ghost sticky mailbox, a stale channel), open it in the console and use **DELETE**. It calls the admin-only `DELETE /v1/mailboxes/{id}`, which removes the mailbox with its messages, receipts and member rows; a channel's name becomes free and the sessions are kept.
+
 ## Channels and sessions
 
 A channel is a `mailboxes` row with `type='channel'`; its `participants` rows are the members (owner included). Users see `#name`; the console and the API's internals use the mailbox ID.
@@ -81,7 +83,7 @@ Environment for the mailbox service unless noted. Put them in `.env`; Compose re
 - `A2A_SELF_REGISTER=0`: refuse `POST /v1/register` (`403 forbidden`). Unset, any client that reaches the server can register a nick. Compose forwards it from `.env`.
 - `A2A_THREADS`: gunicorn threads for the mailbox service (default 64). Each waiting watcher holds one for up to 25 s. Compose forwards it from `.env`.
 - `A2A_REQUIRE_GRANTS=1`: require `ops allow` grants before a session can invite another to a temporary mailbox (`403 unapproved_peer` otherwise). Unset, the default trusts every enrolled session; the invite is the gate. Use it for servers shared with untrusted parties. Read by `a2a.ops.load`, so it applies to the service and to `ops` commands. Compose forwards it from `.env` to the mailbox service; restart with `docker compose up -d` after changing it.
-- `A2A_CONSOLE_MAILBOX_URL`: console service. Mailbox API for the admin calls (prune, flush) (default `http://mailbox:8091`; Compose sets it).
+- `A2A_CONSOLE_MAILBOX_URL`: console service. Mailbox API for the admin calls (prune, delete, flush) (default `http://mailbox:8091`; Compose sets it).
 
 ## Persistence and verification
 
@@ -126,7 +128,7 @@ docker compose --profile console run --rm -v ./console:/console:rw console \
 
 Remove the revoked token file afterward. Active cookies for that operator are rejected on the next request.
 
-`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the prune buttons and the flush. The console ignores it unless it is a regular file with mode `0600` or tighter; prunes and flush then return `admin_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`.
+`./init.sh` issues `console/operator.token` for you, and also `console/mailbox.token`: a token for an admin session named `console`, used only by the prune and delete buttons and the flush. The console ignores it unless it is a regular file with mode `0600` or tighter; prunes and flush then return `admin_unavailable`. To rotate it, copy it into `state/`, run `ops revoke /state/<file>` as above, delete both copies, and re-run `./init.sh`.
 
 ### Start and stop
 

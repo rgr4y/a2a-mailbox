@@ -31,6 +31,7 @@ ROUTES = [(method, re.compile(path), action, schema) for method,path,action,sche
     ('POST',rf'/v1/mailboxes/{ID}/messages/{ID}/ack','ack','Empty'),
     ('POST',rf'/v1/mailboxes/{ID}/close','close','Empty'),
     ('DELETE',rf'/v1/sessions/{ID}','prune_session',None),
+    ('DELETE',rf'/v1/mailboxes/{ID}','delete_mailbox',None),
     ('POST',r'/v1/sessions/prune','prune_sessions','Empty'),
     ('POST',r'/v1/admin/flush','flush','FlushRequest'),
     ('GET',r'/v1/channels','channels',None),
@@ -39,9 +40,9 @@ ROUTES = [(method, re.compile(path), action, schema) for method,path,action,sche
     ('POST',rf'/v1/channels/{NAME}/leave','leave','Empty'),
     ('POST',rf'/v1/channels/{NAME}/close','close_channel','Empty'),
 )]
-ADMIN = {'invite','prune_session','prune_sessions','flush'}
+ADMIN = {'invite','prune_session','prune_sessions','delete_mailbox','flush'}
 # Deletes are idempotent by nature (and a flush wipes the key table): no Idempotency-Key, no query string.
-KEYLESS = {'prune_session','prune_sessions','flush'}
+KEYLESS = {'prune_session','prune_sessions','delete_mailbox','flush'}
 # Addressed by channel name: resolved to the live channel's mailbox id before replay checks and audit.
 NAMED = {'join','leave','close_channel'}
 WAIT_POLL = 0.5
@@ -412,6 +413,10 @@ def application(store, *, clock=clock_ms, audit=log_event, audit_store=None, pub
                             status, result = prune_session(db,actor,target,now)
                         elif action == 'prune_sessions':
                             status, result = prune_dead(db,actor,now)
+                        elif action == 'delete_mailbox':
+                            if not delivery.delete_mailbox(db,target):
+                                raise delivery.missing()
+                            status, result = 204, {}
                         elif action == 'flush':
                             status, result = 200, {'flushed':True,**delivery.flush(db)}
                         elif action == 'channels':

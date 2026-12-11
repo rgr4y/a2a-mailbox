@@ -90,7 +90,9 @@
           <button type="button" class="btn" id="mailbox-follow" aria-pressed="true"></button>
           <span id="mailbox-follow-note" class="toolbar-note" aria-live="polite"></span>
           <a id="mailbox-export" class="btn" href="#" download>[ EXPORT NDJSON ]</a>
+          <button type="button" class="btn btn-danger" id="mailbox-delete">[ DELETE ]</button>
         </div>
+        <p id="mailbox-delete-error" class="error" role="alert" hidden></p>
         <div id="mailbox-log" class="log-pane" tabindex="0" aria-label="Messages">
           <button type="button" class="btn" id="mailbox-older" hidden>[ LOAD OLDER ]</button>
           <div id="mailbox-messages" class="messages"></div>
@@ -239,6 +241,16 @@
     <div class="dialog-actions">
       <button type="button" class="btn" id="prune-cancel">[ CANCEL ]</button>
       <button type="button" class="btn btn-danger" id="prune-confirm">[ PRUNE ]</button>
+    </div>
+  </dialog>
+
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <h2 id="delete-title">Delete</h2>
+    <p id="delete-text"></p>
+    <p class="prune-warning">Permanent: this deletes the mailbox or channel with every message in it, its receipts and its member list. A channel's name becomes free. Sessions are kept. It cannot be undone.</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="delete-cancel">[ CANCEL ]</button>
+      <button type="button" class="btn btn-danger" id="delete-confirm">[ DELETE ]</button>
     </div>
   </dialog>
 
