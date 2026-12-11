@@ -6,28 +6,18 @@ from tempfile import TemporaryDirectory
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
-URL = 'https://mb.example:8444/#CODE123'
+ORIGIN = 'https://mb.example:8444'
 # Stub docker: records argv (one line per call) and fakes ops/console behaviour.
 DOCKER = '''#!/bin/sh
 echo "$*" >> "$STUB_LOG"
 case "$*" in
   *"a2a.console issue /console-init/operator.token"*) echo SECRET > console/operator.token; chmod 644 console/operator.token ;;
-  *"a2a.ops session-exists"*) [ -z "${STUB_SESSION_GONE:-}" ] || { echo unknown >&2; exit 4; } ;;
+  *"a2a.ops session-exists"*) [ -z "${STUB_SESSION_GONE:-}" ] || { echo unknown >&2; exit 4; }
+                              [ -z "${STUB_EXISTS_MISMATCH:-}" ] || { echo agent_mismatch >&2; exit 5; } ;;
   *"a2a.ops register"*) [ -z "${STUB_REGISTERED:-}" ] || { echo exists >&2; exit 3; } ;;
-  *"a2a.ops admin"*)
-    [ -z "${STUB_ADMIN_UNKNOWN:-}" ] || { echo unknown >&2; exit 4; }
-    for a in "$@"; do last=$a; done
-    echo "admin $last" ;;
+  *"a2a.ops admin"*) [ -z "${STUB_AGENT_MISMATCH:-}" ] || { echo agent_mismatch >&2; exit 5; }
+                     for a in "$@"; do last=$a; done; echo "admin $last" ;;
   *"a2a.ops issue console /state/"*) all="$*"; f=state/${all##*/}; echo SECRET > "$f"; chmod 644 "$f" ;;
-  *"a2a.ops invite"*)
-    name=""; prev=""
-    for a in "$@"; do
-      [ "$prev" = "$STUB_LABEL" ] && name=$a
-      prev=$a
-    done
-    if grep -qx "$name" "$STUB_TAKEN" 2>/dev/null; then echo exists >&2; exit 3; fi
-    echo "$name" >> "$STUB_TAKEN"
-    echo "$STUB_URL"; echo "/a2a-mailbox:join $STUB_URL" ;;
 esac
 exit 0
 '''
@@ -50,18 +40,15 @@ class HostScriptTest(unittest.TestCase):
         self.bin.mkdir()
         self.work = self.root / 'work'
         self.work.mkdir()
-        for name in ('init.sh', 'invite.sh'):
-            shutil.copy(REPO / name, self.work / name)
+        shutil.copy(REPO / 'init.sh', self.work / 'init.sh')
         (self.work / 'state').mkdir()
         for name, body in (('docker', DOCKER), ('curl', CURL)):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
         self.log = self.root / 'calls.log'
         self.env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}', 'STUB_LOG': str(self.log),
-                    'STUB_TAKEN': str(self.root / 'taken'), 'STUB_URL': URL,
                     'USER': 'rob', 'A2A_INIT_WAIT': '2', 'STUB_CURL_LOG': str(self.root / 'curl.log')}
         self.env.pop('A2A_PUBLIC_ORIGIN', None)
-        self.env['STUB_LABEL'] = 'rob'
 
     def run_script(self, name, *args, env=None):
         return subprocess.run(['sh', str(self.work / name), *args], cwd=self.work, text=True,
@@ -86,13 +73,18 @@ class HostScriptTest(unittest.TestCase):
                       'python -m a2a.console issue /console-init/operator.token --dir /console-init --label operator', calls)
         self.assertIn('compose exec -T mailbox python -m a2a.ops register --admin console console', calls)
         self.assertIn('compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token', calls)
-        self.assertIn('compose exec -T mailbox python -m a2a.ops invite --admin rob master https://mb.example:8444', calls)
+        self.assertFalse(any('a2a.ops invite' in c or 'a2a.ops admin' in c for c in calls), calls)
         self.assertEqual(res.stdout.splitlines(), [
-            'Invite (expires in 60 min, works once):', f'  {URL}',
-            'Paste into your main Claude session:', f'  /a2a-mailbox:join {URL}',
+            'Connect a Claude session (plugin a2a) to this mailbox:', f'  /a2a:join {ORIGIN}',
+            'then in any session:', '  /a2a:channel',
             'No plugin yet? On that machine run:',
-            f"  curl -fsSL https://raw.githubusercontent.com/notarydash/a2a-mailbox/main/install.sh | sh -s -- --join '{URL}'",
+            f"  curl -fsSL https://raw.githubusercontent.com/notarydash/a2a-mailbox/main/install.sh | sh -s -- --join '{ORIGIN}'",
             'Console: https://mb.example:8445/  (token: ./console/operator.token)'])
+        self.assertEqual([line for line in res.stderr.splitlines() if line.startswith('init.sh: [')],
+                         [f'init.sh: [{n}/5] ' + step for n, step in enumerate((
+                             'configuring .env (origin https://mb.example:8444)', 'creating state/ and console/ (0700)',
+                             'starting the stack (docker compose up -d --build)', 'console operator token',
+                             'console mailbox token'), 1)])
         self.assertNotIn('SECRET', res.stdout + res.stderr)
 
     def test_init_requires_origin_first_time(self):
@@ -120,7 +112,7 @@ class HostScriptTest(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn('did not answer', res.stderr)
 
-    def test_init_rerun_keeps_tokens_and_picks_new_name(self):
+    def test_init_rerun_keeps_tokens(self):
         self.run_script('init.sh', 'https://mb.example:8444')
         token = (self.work / 'console' / 'operator.token').read_text()
         (self.work / 'console' / 'operator.token').write_text('KEEP\n')
@@ -132,12 +124,9 @@ class HostScriptTest(unittest.TestCase):
         self.assertNotEqual(token, 'KEEP\n')
         calls = self.calls()
         self.assertFalse(any('a2a.console issue' in c or 'a2a.ops issue' in c or 'a2a.ops register' in c for c in calls))
-        self.assertIn('compose exec -T mailbox python -m a2a.ops session-exists console', calls)
-        invites = [c for c in calls if 'a2a.ops invite' in c]
-        self.assertEqual(len(invites), 2)
-        self.assertIn('invite --admin rob master ', invites[0])
-        self.assertIn('invite --admin rob master-2 https://mb.example:8444', invites[1])
-        self.assertIn('Invite (expires in 60 min', res.stdout)
+        self.assertIn('compose exec -T mailbox python -m a2a.ops session-exists --agent console console', calls)
+        self.assertFalse(any('a2a.ops invite' in c for c in calls))
+        self.assertIn(f'  /a2a:join {ORIGIN}', res.stdout.splitlines())  # origin from .env
 
     def test_init_defaults_uid_gid_to_state_owner(self):
         # GNU stat answers -c; BSD/macOS stat rejects it and answers -f.
@@ -189,36 +178,7 @@ class HostScriptTest(unittest.TestCase):
         self.assertIn('warning', res.stderr)
         self.assertIn('https://mb.example:8444', res.stderr)
         self.assertIn('tailscale serve', res.stderr)
-        self.assertIn('Invite (expires in 60 min', res.stdout)
-
-    def test_init_sanitizes_label_from_user(self):
-        for user, label in (('rob smith/x.y', 'rob-smith-x-y'), ('a' * 200, 'a' * 128)):
-            self.log.write_text('')
-            res = self.run_script('init.sh', 'https://mb.example:8444', env={'USER': user, 'STUB_LABEL': label})
-            self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertTrue(any(f'a2a.ops invite --admin {label} master' in c for c in self.calls()), (user, self.calls()))
-
-    def test_init_admin_session_promotes_instead_of_inviting(self):
-        res = self.run_script('init.sh', '--admin-session', 'laptop', 'https://mb.example:8444')
-        self.assertEqual(res.returncode, 0, res.stderr)
-        calls = self.calls()
-        self.assertIn('compose exec -T mailbox python -m a2a.ops admin laptop', calls)
-        self.assertFalse(any('a2a.ops invite' in c for c in calls))
-        self.assertEqual(res.stdout.splitlines(), [
-            'Promoted laptop to admin. Run /a2a-mailbox:invite <name> in that session.',
-            'Console: https://mb.example:8445/  (token: ./console/operator.token)'])
-        self.assertNotIn(URL, res.stdout + res.stderr)
-        rerun = self.run_script('init.sh', '--admin-session', 'laptop')  # origin from .env
-        self.assertEqual(rerun.returncode, 0, rerun.stderr)
-
-    def test_init_admin_session_unknown_falls_back_to_master_invite(self):
-        # E.g. after a flush: the named session is gone, so mint an admin invite instead.
-        res = self.run_script('init.sh', '--admin-session', 'ghost', 'https://mb.example:8444', env={'STUB_ADMIN_UNKNOWN': '1'})
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn('no session named ghost', res.stderr)
-        self.assertIn('admin invite', res.stderr)
-        self.assertTrue(any('a2a.ops invite --admin rob master https://mb.example:8444' in c for c in self.calls()))
-        self.assertIn('Invite (expires in 60 min', res.stdout)
+        self.assertIn(f'  /a2a:join {ORIGIN}', res.stdout.splitlines())
 
     def test_init_reissues_console_token_when_session_is_gone(self):
         self.run_script('init.sh', 'https://mb.example:8444')
@@ -229,7 +189,7 @@ class HostScriptTest(unittest.TestCase):
         res = self.run_script('init.sh', env={'STUB_SESSION_GONE': '1'})
         self.assertEqual(res.returncode, 0, res.stderr)
         calls = self.calls()
-        exists = 'compose exec -T mailbox python -m a2a.ops session-exists console'
+        exists = 'compose exec -T mailbox python -m a2a.ops session-exists --agent console console'
         register = 'compose exec -T mailbox python -m a2a.ops register --admin console console'
         issue = 'compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token'
         self.assertIn(exists, calls)
@@ -239,30 +199,50 @@ class HostScriptTest(unittest.TestCase):
         self.assertEqual(token.stat().st_mode & 0o777, 0o600)
         self.assertIn('console session is gone', res.stderr)
 
-    def test_init_admin_session_rejects_bad_usage(self):
-        for args in (['--admin-session'], ['--admin-session', 'bad name'], ['--admin-session', 'x', 'https://a.example', 'extra'],
-                     ['--admin-session', 'good\nname', 'https://a.example'], ['--admin-session', 'a' * 129, 'https://a.example']):
+    def test_init_rejects_extra_arguments_and_admin_session(self):
+        for args in (['https://a.example', 'master'], ['--admin-session', 'laptop'], ['--admin-session', 'x', 'https://a.example']):
             res = self.run_script('init.sh', *args)
             self.assertNotEqual(res.returncode, 0, args)
             self.assertIn('usage', res.stderr, args)
+        self.assertIn('--admin-session is gone', res.stderr)
         self.assertEqual(self.calls(), [])
+        self.assertFalse((self.work / '.env').exists())
 
     def test_init_promotes_console_registered_before(self):
         res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_REGISTERED': '1'})
         self.assertEqual(res.returncode, 0, res.stderr)
         calls = self.calls()
-        self.assertIn('compose exec -T mailbox python -m a2a.ops admin console', calls)
-        self.assertLess(calls.index('compose exec -T mailbox python -m a2a.ops admin console'),
+        promote = 'compose exec -T mailbox python -m a2a.ops admin --agent console console'
+        self.assertIn(promote, calls)
+        self.assertLess(calls.index(promote),
                         calls.index('compose exec -T mailbox python -m a2a.ops issue console /state/console.mailbox.token'))
 
-    def test_invite_prints_join_command(self):
-        (self.work / '.env').write_text('A2A_PUBLIC_ORIGIN=https://mb.example:8444\n')
-        self.env['STUB_LABEL'] = 'bob'
-        res = self.run_script('invite.sh', 'bob', 'laptop2')
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(res.stdout.splitlines(), [URL, f'/a2a-mailbox:join {URL}'])
-        self.assertIn('a2a.ops invite bob laptop2 https://mb.example:8444', self.calls()[-1])
+    def test_init_refuses_to_promote_a_console_it_did_not_create(self):
+        res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_REGISTERED': '1', 'STUB_AGENT_MISMATCH': '1'})
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('init.sh did not create', res.stderr)
+        calls = self.calls()
+        self.assertIn('compose exec -T mailbox python -m a2a.ops admin --agent console console', calls)
+        self.assertFalse(any('a2a.ops issue console' in c for c in calls), calls)
+        self.assertFalse((self.work / 'console' / 'mailbox.token').exists())
 
+
+    def test_init_refuses_a_kept_token_whose_console_it_did_not_create(self):
+        self.run_script('init.sh', 'https://mb.example:8444')
+        token = self.work / 'console' / 'mailbox.token'
+        self.log.write_text('')
+        res = self.run_script('init.sh', env={'STUB_EXISTS_MISMATCH': '1'})
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('init.sh did not create', res.stderr)
+        self.assertIn('ops revoke-session console', res.stderr)
+        self.assertNotIn('kept existing console/mailbox.token', res.stderr + res.stdout)
+        self.assertFalse(any('a2a.ops issue console' in c or 'a2a.ops register' in c for c in self.calls()), self.calls())
+        self.assertTrue(token.exists())  # left alone: once the squatter is gone, a rerun replaces it
+
+    def test_init_squatter_message_names_a_working_remedy(self):
+        res = self.run_script('init.sh', 'https://mb.example:8444', env={'STUB_REGISTERED': '1', 'STUB_AGENT_MISMATCH': '1'})
+        self.assertIn('ops revoke-session console', res.stderr)
+        self.assertIn('ops prune-session console', res.stderr)
 
 if __name__ == '__main__':
     unittest.main()

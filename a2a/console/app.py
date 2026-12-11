@@ -1,12 +1,11 @@
 """WSGI application for the A2A mailbox operator console.
 
-Read-only except the admin writes (POST /api/invites, /api/sessions/{id}/prune,
+Read-only except the admin writes (POST /api/sessions/{id}/prune,
 /api/sessions/prune-dead and /api/flush), which proxy to the mailbox admin API with console/mailbox.token."""
 import http.client
 import json
 import os
 import re
-import secrets
 import stat
 import time
 import urllib.error
@@ -78,7 +77,7 @@ LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 DEFAULT_MAILBOX_URL = 'http://mailbox:8091'
 MAILBOX_TIMEOUT_S = 5
 FLUSH_TIMEOUT_S = 30
-MAX_INVITE_BODY = 4096
+MAX_WRITE_BODY = 4096
 ID_RE = re.compile(r'[A-Za-z0-9_-]{1,128}', re.ASCII)
 TOKEN_RE = re.compile(r'[A-Za-z0-9_-]+', re.ASCII)
 
@@ -107,27 +106,6 @@ def _read_mailbox_token(console_dir):
     return token if TOKEN_RE.fullmatch(token) else None
 
 
-def _read_invite_body(env):
-    """{name, label} with identifier values, or None. Anything else (admin included) is refused.
-    A missing label becomes the name, so invited machines don't all inherit the console's agent label."""
-    try:
-        length = int(env.get('CONTENT_LENGTH') or 0)
-    except ValueError:
-        return None
-    ctype = (env.get('CONTENT_TYPE') or '').split(';', 1)[0].strip().lower()
-    if length <= 0 or length > MAX_INVITE_BODY or ctype != 'application/json':
-        return None
-    try:
-        data = json.loads(env['wsgi.input'].read(length).decode('utf-8'))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict) or 'name' not in data or set(data) - {'name', 'label'}:
-        return None
-    if not all(isinstance(v, str) and ID_RE.fullmatch(v) for v in data.values()):
-        return None
-    return {'name': data['name'], 'label': data.get('label', data['name'])}
-
-
 def _read_empty_body(env):
     """True for an application/json body that is exactly the empty object."""
     try:
@@ -135,7 +113,7 @@ def _read_empty_body(env):
     except ValueError:
         return False
     ctype = (env.get('CONTENT_TYPE') or '').split(';', 1)[0].strip().lower()
-    if length <= 0 or length > MAX_INVITE_BODY or ctype != 'application/json':
+    if length <= 0 or length > MAX_WRITE_BODY or ctype != 'application/json':
         return False
     try:
         return json.loads(env['wsgi.input'].read(length).decode('utf-8')) == {}
@@ -150,7 +128,7 @@ def _read_flush_body(env):
     except ValueError:
         return None
     ctype = (env.get('CONTENT_TYPE') or '').split(';', 1)[0].strip().lower()
-    if length <= 0 or length > MAX_INVITE_BODY or ctype != 'application/json':
+    if length <= 0 or length > MAX_WRITE_BODY or ctype != 'application/json':
         return None
     try:
         data = json.loads(env['wsgi.input'].read(length).decode('utf-8'))
@@ -159,16 +137,14 @@ def _read_flush_body(env):
     return {'confirm': 'FLUSH'} if data == {'confirm': 'FLUSH'} else None
 
 
-def _call_mailbox(mailbox_url, token, method, path, body=None, *, idempotent=False, timeout=MAILBOX_TIMEOUT_S):
+def _call_mailbox(mailbox_url, token, method, path, body=None, *, timeout=MAILBOX_TIMEOUT_S):
     """Returns (status, json_dict) from the mailbox, or (502, mailbox_unreachable). Never logs.
-    A 204 comes back as (204, {}). idempotent=True sends a fresh Idempotency-Key."""
+    A 204 comes back as (204, {})."""
     headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json'}
     data = None
     if body is not None:
         data = json.dumps(body, separators=(',', ':')).encode('utf-8')
         headers['Content-Type'] = 'application/json'
-    if idempotent:
-        headers['Idempotency-Key'] = secrets.token_urlsafe(16)[:128]
     req = urllib.request.Request(mailbox_url.rstrip('/') + path, data=data, method=method, headers=headers)
     try:
         try:
@@ -184,10 +160,6 @@ def _call_mailbox(mailbox_url, token, method, path, body=None, *, idempotent=Fal
     if status not in STATUS_TEXT or not isinstance(payload, dict):
         return 502, {'code': 'mailbox_unreachable'}
     return status, payload
-
-
-def _post_invite(mailbox_url, token, body, timeout=MAILBOX_TIMEOUT_S):
-    return _call_mailbox(mailbox_url, token, 'POST', '/v1/invites', body, idempotent=True, timeout=timeout)
 
 
 def _parse_bool(value, default=False):
@@ -674,14 +646,6 @@ def application(*, state_dir, console_dir, config=None, logger=None):
                 )
 
             # Admin writes, proxied to the mailbox API. Tailscale, cookie, origin, body, then token.
-            if path_info == '/api/invites':
-                route_name = 'invite'
-                # The 201 body holds a one-time invite code: returned, never logged.
-                status, op_label, resp = _admin_write(
-                    env, start_response, _read_invite_body,
-                    lambda token, body: _post_invite(cfg['mailbox_url'], token, body), 'invites_unavailable')
-                return resp
-
             if path_info == '/api/flush':
                 route_name = 'flush'
                 status, op_label, resp = _admin_write(

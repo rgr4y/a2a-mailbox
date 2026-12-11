@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build plugin/a2a-mailbox.zip from plugin/a2a-mailbox for upload to claude.ai.
+"""Build plugin/a2a.zip from plugin/a2a for upload to claude.ai.
 
 The zip holds the plugin folder as its single top-level entry. Entries are sorted
 and timestamped 1980-01-01, so an unchanged plugin rebuilds to an identical zip.
@@ -13,8 +13,8 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-PLUGIN = ROOT / 'plugin' / 'a2a-mailbox'
-OUTPUT = ROOT / 'plugin' / 'a2a-mailbox.zip'
+PLUGIN = ROOT / 'plugin' / 'a2a'
+OUTPUT = ROOT / 'plugin' / 'a2a.zip'
 SKIP_NAMES = {'.DS_Store', 'Thumbs.db', 'desktop.ini'}
 SKIP_DIRS = {'__pycache__', '__MACOSX'}
 STAMP = (1980, 1, 1, 0, 0, 0)

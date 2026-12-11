@@ -131,6 +131,9 @@
             "participants"
           ],
           "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/Channel"
         }
       ]
     },
@@ -442,6 +445,234 @@
       },
       "required": [
         "closed_at"
+      ],
+      "additionalProperties": false
+    },
+    "Name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "^[a-z0-9][a-z0-9-]{0,47}$(?![\\s\\S])"
+    },
+    "Register": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "prefix": {
+          "$ref": "#/$defs/Name",
+          "maxLength": 24
+        },
+        "nick": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "not": {
+        "required": [
+          "prefix",
+          "nick"
+        ]
+      },
+      "additionalProperties": false
+    },
+    "Registered": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/OpaqueId"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "ChannelCreate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "project": {
+              "$ref": "#/$defs/Name",
+              "maxLength": 24
+            }
+          },
+          "required": [
+            "project"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Channel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "type": {
+          "const": "channel"
+        },
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpaqueId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "members": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/OpaqueId"
+          }
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "name",
+        "owner",
+        "members",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "ChannelList": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Channel"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "JoinResult": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/Channel"
+        },
+        "recent": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/Message"
+          }
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "channel",
+        "recent",
+        "cursor"
+      ],
+      "additionalProperties": false
+    },
+    "Left": {
+      "type": "object",
+      "properties": {
+        "left": {
+          "const": true
+        }
+      },
+      "required": [
+        "left"
+      ],
+      "additionalProperties": false
+    },
+    "WaitRequest": {
+      "type": "object",
+      "properties": {
+        "cursors": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {
+            "$ref": "#/$defs/OpaqueId"
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25
+        }
+      },
+      "required": [
+        "cursors",
+        "timeout"
+      ],
+      "additionalProperties": false
+    },
+    "WaitResult": {
+      "type": "object",
+      "properties": {
+        "ready": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/OpaqueId"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "required": [
+        "ready"
       ],
       "additionalProperties": false
     },

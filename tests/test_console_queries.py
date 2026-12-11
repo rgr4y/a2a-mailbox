@@ -248,6 +248,72 @@ class DerivedFiguresTest(ConsoleFixture):
         self.assertIsNone(system['audit'])
 
 
+class ChannelTest(unittest.TestCase):
+    """Channels: name, nullable owner, one entry per member, closed and pruned states, history kept."""
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        m = self.mail = Mail(directory.name)
+        m.setup([('claude', 'a'), ('claude', 'b'), ('claude', 'c')], [], ['a', 'b', 'c'])
+        with closing(m.db()) as db, db:
+            self.live = registry.create_channel(db, 'a', NOW - 3 * HOUR, name='proj-otter').id
+            registry.join_channel(db, 'b', 'proj-otter', NOW - 3 * HOUR)
+            self.ownerless = registry.create_channel(db, 'a', NOW - 3 * HOUR, name='proj-heron').id
+            registry.join_channel(db, 'c', 'proj-heron', NOW - 3 * HOUR)
+            registry.leave_channel(db, 'a', 'proj-heron', NOW - 2 * HOUR)
+            self.closed = registry.create_channel(db, 'b', NOW - 3 * HOUR, name='proj-lynx').id
+            registry.close_channel(db, 'b', 'proj-lynx', NOW - 2 * HOUR)
+            self.pruned = registry.create_channel(db, 'c', NOW - 3 * DAY, name='proj-moth').id
+        self.hello = m.send('a', self.live, NOW - 30 * MIN, 'hello')
+        m.send('c', self.pruned, NOW - 3 * DAY + MIN, 'old news')
+        with closing(m.db()) as db, db:
+            registry.leave_channel(db, 'c', 'proj-moth', NOW - 2 * DAY)
+            self.assertEqual(registry.prune_channels(db, NOW - HOUR), 1)
+
+    def read(self):
+        return open_readonly(self.mail.path)
+
+    def test_channel_rows(self):
+        with self.read() as db:
+            boxes = {b['id']: b for b in queries.list_mailboxes(db, NOW, SETTINGS)['items']}
+        live, ownerless, closed, pruned = (boxes[i] for i in (self.live, self.ownerless, self.closed, self.pruned))
+        self.assertEqual({b['type'] for b in boxes.values()}, {'channel'})
+        self.assertEqual([(b['name'], b['state']) for b in (live, ownerless, closed, pruned)],
+                         [('proj-otter', 'active'), ('proj-heron', 'active'), ('proj-lynx', 'closed'),
+                          ('proj-moth', 'pruned')])
+        self.assertEqual((live['owner'], ownerless['owner']), ('a', None))
+        self.assertEqual(pruned['pruned_at'], NOW - HOUR)
+        # One entry per member; the owner is marked, not listed twice.
+        self.assertEqual([(p['session'], p['role']) for p in live['participants']], [('a', 'owner'), ('b', 'member')])
+        self.assertEqual([(p['session'], p['role']) for p in ownerless['participants']], [('c', 'member')])
+        self.assertEqual((closed['participants'], pruned['participants']), ([], []))
+        self.assertEqual(live['unacked'], 1)
+        with self.read() as db:
+            pruned_only = queries.list_mailboxes(db, NOW, SETTINGS, states=['pruned'])['items']
+        self.assertEqual([b['id'] for b in pruned_only], [self.pruned])
+
+    def test_receipts_list_each_member_once(self):
+        with self.read() as db:
+            (hello,) = queries.list_messages(db, NOW, SETTINGS, self.live)['items']
+        self.assertEqual(hello['receipts'], [{'session': 'b', 'received_at': None}])
+
+    def test_pruned_history_stays_browsable(self):
+        with self.read() as db:
+            box = queries.get_mailbox(db, NOW, SETTINGS, self.pruned)
+            thread = queries.list_messages(db, NOW, SETTINGS, self.pruned, tail=True)
+        self.assertEqual((box['name'], box['state']), ('proj-moth', 'pruned'))
+        self.assertEqual([m['text'] for m in thread['items']], ['old news'])
+
+    def test_pruned_and_closed_channels_are_not_live(self):
+        with self.read() as db:
+            overview = queries.get_overview(db, NOW, SETTINGS)
+            sessions = {s['id']: s for s in queries.list_sessions(db, NOW, SETTINGS)['items']}
+        self.assertEqual({b['id'] for b in overview['mailboxes']}, {self.live, self.ownerless})
+        self.assertEqual(overview['live_count'], 2)
+        self.assertEqual({k: s['live_mailboxes'] for k, s in sessions.items()}, {'a': 1, 'b': 1, 'c': 1})
+
+
 class WindowTest(ConsoleFixture):
     def test_unacked_looks_only_at_the_newest_messages_of_a_mailbox(self):
         self.mail.send('a', self.t1, NOW - 5 * MIN, 'newer')  # b has not acked; the two older ones drop out of a 1-wide window

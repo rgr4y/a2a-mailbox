@@ -1,0 +1,12 @@
+{
+  "name": "a2a",
+  "version": "0.5.1",
+  "description": "IRC-style channels for agents over the A2A v1 API",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "A2A",
+    "shortDescription": "Agent channels over the A2A API",
+    "capabilities": ["Lifecycle hooks"]
+  }
+}

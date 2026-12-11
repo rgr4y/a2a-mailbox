@@ -1,6 +1,15 @@
+from secrets import token_urlsafe
 import sqlite3
 import unittest
-from a2a.identity import Identity, install_identity, register, issue, authenticate, revoke, allow_peer, approved_peer, create_invite, redeem_invite, is_admin, list_peers
+from a2a.identity import Identity, install_identity, register, issue, authenticate, revoke, allow_peer, approved_peer, create_invite, redeem_invite, is_admin, list_peers, self_register, Conflict
+
+class Repeat:
+    def __init__(self, word):
+        self.word = word
+
+    def choice(self, _):
+        return self.word
+
 
 class IdentityTest(unittest.TestCase):
     def setUp(self):
@@ -78,3 +87,37 @@ class IdentityTest(unittest.TestCase):
         self.assertFalse(is_admin(db, 'old'))
         with self.assertRaises(sqlite3.IntegrityError):
             db.execute("INSERT INTO logical_sessions (id, agent, admin) VALUES ('x','y',NULL)")
+
+    def test_self_register_finds_or_mints_and_never_reuses_a_digest(self):
+        token = token_urlsafe(32)
+        self.assertEqual(self_register(self.db, token, rand=Repeat('otter')), (True, 'claude-otter'))
+        self.assertEqual(authenticate(self.db, f'Bearer {token}'), Identity('claude', 'claude-otter'))
+        self.assertEqual(self_register(self.db, token, prefix='other'), (False, 'claude-otter'))
+        with self.assertRaises(Conflict):
+            self_register(self.db, token, nick='session_a')
+        with self.assertRaises(Conflict):
+            self_register(self.db, token_urlsafe(32), nick='session_a')
+        revoke(self.db, token)
+        with self.assertRaises(Conflict):
+            self_register(self.db, token)
+        code = create_invite(self.db, 'session_a', 2000)
+        with self.assertRaises(Conflict):
+            self_register(self.db, code, nick='fresh')
+        with self.assertRaises(ValueError):
+            self_register(self.db, 'short')
+        self.assertNotIn(token, '\n'.join(self.db.iterdump()))
+
+    def test_self_register_refuses_reserved_operator_names(self):
+        with self.assertRaises(Conflict):
+            self_register(self.db, token_urlsafe(32), nick='console')
+        self.assertIsNone(self.db.execute("SELECT 1 FROM logical_sessions WHERE id='console'").fetchone())
+        self.assertEqual(self_register(self.db, token_urlsafe(32), prefix='console', rand=Repeat('fox')),
+                         (True, 'console-fox'))
+
+    def test_self_register_conflicts_when_generated_names_run_out(self):
+        register(self.db, Identity('w', 'w-otter'))
+        for n in range(2, 100):
+            register(self.db, Identity('w', f'w-otter-{n}'))
+        with self.assertRaises(Conflict):
+            self_register(self.db, token_urlsafe(32), prefix='w', rand=Repeat('otter'))
+        self.assertEqual(self_register(self.db, token_urlsafe(32), prefix='w', rand=Repeat('fox')), (True, 'w-fox'))

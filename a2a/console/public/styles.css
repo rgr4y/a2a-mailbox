@@ -676,6 +676,7 @@ table.data td[data-state="active"] { color: var(--ok); }
 table.data td[data-state="expiring"] { color: var(--warn); }
 table.data td[data-state="expired"],
 table.data td[data-state="closed"],
+table.data td[data-state="pruned"],
 table.data td[data-state="revoked"],
 table.data td[data-state="none"] { color: var(--ink-muted); }
 
@@ -724,26 +725,6 @@ table.grants td.grant-cell {
 .notice-audit-missing {
   border-color: var(--bad);
   color: var(--bad);
-}
-
-/* ===== Invite machine ===== */
-.invite {
-  margin-bottom: var(--gap);
-}
-
-.invite .error {
-  margin-bottom: var(--gap);
-}
-
-.invite-field {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.invite-field input {
-  flex: 1;
-  min-width: 0;
 }
 
 /* ===== Session prune ===== */

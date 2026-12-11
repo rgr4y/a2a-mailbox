@@ -14,6 +14,8 @@ services:
     environment:
       A2A_PUBLIC_ORIGIN: "${A2A_PUBLIC_ORIGIN:-}"
       A2A_REQUIRE_GRANTS: "${A2A_REQUIRE_GRANTS:-}"
+      A2A_SELF_REGISTER: "${A2A_SELF_REGISTER:-}"
+      A2A_THREADS: "${A2A_THREADS:-64}"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=8m
