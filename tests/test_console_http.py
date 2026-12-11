@@ -377,13 +377,13 @@ class ConsoleHttpTest(ConsoleBase):
         app = console_app.application(
             state_dir=self.state_dir,
             console_dir=self.console_dir,
-            config={'origin': self.origin, 'defaults': {'theme': 'crackware', 'marquee': True, 'density': 'compact', 'effects': False}},
+            config={'origin': self.origin, 'defaults': {'theme': 'crackware', 'marquee': True, 'music': True, 'density': 'compact', 'effects': False}},
             logger=self.logger,
         )
         _, hdrs, _ = self._login(app=app)
         st, _, body = call_wsgi(app, 'GET', '/api/overview', headers={'Cookie': self._cookie_from(hdrs)})
         self.assertEqual(st, 200)
-        self.assertEqual(json.loads(body)['defaults'], {'density': 'compact', 'poll_s': 10, 'effects': False, 'music': False})
+        self.assertEqual(json.loads(body)['defaults'], {'density': 'compact', 'poll_s': 10, 'effects': False})
 
 
 class AdminWriteBase(ConsoleBase):

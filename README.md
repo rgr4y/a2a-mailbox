@@ -108,7 +108,7 @@ Frontend dev tooling (`package.json`, Node >=26 for linting only; no Node at run
 - `A2A_CONSOLE_ORIGIN` — expected `Origin` for `POST /login` and `POST /logout`
 - `A2A_CONSOLE_TAILSCALE_LOGINS` — optional comma-separated allowlist for `Tailscale-User-Login`
 - `A2A_CONSOLE_TRUST_TAILSCALE_HEADERS` — set to `1` only behind loopback Tailscale Serve to key login rate limits by `Tailscale-User-Login`
-- `A2A_CONSOLE_DEFAULTS` — optional JSON object of default UI preferences (`density`, `poll_s`, `effects`, `music`; `effects: false` turns off the scanlines and cursor blink)
+- `A2A_CONSOLE_DEFAULTS` — optional JSON object of default UI preferences (`density`, `poll_s`, `effects`; `effects: false` turns off the scanlines, cursor blink and live-dot pulse)
 - `A2A_CONSOLE_SEARCH_WINDOW` — max newest messages scanned by search (default `5000`)
 - `A2A_CONSOLE_QUERY_TIMEOUT_MS` — per-query wall-clock deadline in ms (default `150`)
 - `A2A_AUDIT_LEVEL` — API request audit level: `full` (default, retains validated `send` bodies) or `standard` (metadata only)

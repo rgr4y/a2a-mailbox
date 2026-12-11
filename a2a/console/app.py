@@ -64,7 +64,6 @@ DEFAULT_UI_PREFS = {
     'density': 'comfortable',
     'poll_s': 10,
     'effects': True,
-    'music': False,
 }
 
 MAILBOX_ITEM_RE = re.compile(r'^/api/mailboxes/([^/]+)$')

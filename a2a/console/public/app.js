@@ -14,7 +14,6 @@
     density: "comfortable",
     poll: 10,
     effects: true,
-    music: false,
     autoscroll: true,
     timeMode: "relative",
     idMode: "short",
@@ -30,7 +29,6 @@
     activityCursor: null,
     requestsCursor: null,
     pollTimer: null,
-    lastMsgCount: null,
     pendingG: false,
     pendingGTimer: null,
     selectedRowIdx: -1,
@@ -38,13 +36,6 @@
     pruneTarget: null,
     threadBox: null,
     prefs: Object.assign({}, DEFAULT_PREFS),
-  };
-
-  const audio = {
-    ctx: null,
-    timer: null,
-    step: 0,
-    notes: [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 293.66, 349.23],
   };
 
   function $(id) {
@@ -318,9 +309,6 @@
       if (typeof serverDefaults.effects === "boolean") {
         merged.effects = serverDefaults.effects;
       }
-      if (typeof serverDefaults.music === "boolean") {
-        merged.music = serverDefaults.music;
-      }
     }
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -369,81 +357,11 @@
     if (fxEl) {
       fxEl.checked = Boolean(state.prefs.effects);
     }
-    const musicEl = $("set-music");
-    if (musicEl) {
-      musicEl.checked = Boolean(state.prefs.music);
-    }
     const autoscrollEl = $("set-autoscroll");
     if (autoscrollEl) {
       autoscrollEl.checked = Boolean(state.prefs.autoscroll);
     }
     updateFollowControls();
-
-    if (state.prefs.music && state.authed) {
-      startAudio();
-    } else {
-      stopAudio();
-    }
-  }
-
-  // ---- WebAudio procedural chiptune -----------------------------------------
-
-  function playTone(freq, durationS, type, gainVal) {
-    if (!audio.ctx) {
-      return;
-    }
-    const now = audio.ctx.currentTime;
-    const osc = audio.ctx.createOscillator();
-    const gain = audio.ctx.createGain();
-    osc.type = type || "square";
-    osc.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(gainVal || 0.03, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationS);
-    osc.connect(gain);
-    gain.connect(audio.ctx.destination);
-    osc.start(now);
-    osc.stop(now + durationS);
-  }
-
-  function startAudio() {
-    if (audio.timer) {
-      return;
-    }
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) {
-      return;
-    }
-    try {
-      if (!audio.ctx) {
-        audio.ctx = new Ctx();
-      }
-      if (audio.ctx.state === "suspended") {
-        audio.ctx.resume();
-      }
-      audio.timer = window.setInterval(function () {
-        if (document.hidden || !state.prefs.music) {
-          return;
-        }
-        const freq = audio.notes[audio.step % audio.notes.length];
-        audio.step += 1;
-        playTone(freq, 0.14, "square", 0.02);
-      }, 220);
-    } catch {
-      // audio blocked until user gesture
-    }
-  }
-
-  function stopAudio() {
-    if (audio.timer) {
-      window.clearInterval(audio.timer);
-      audio.timer = null;
-    }
-  }
-
-  function playBlip() {
-    if (state.prefs.music && audio.ctx && !document.hidden) {
-      playTone(880, 0.09, "triangle", 0.05);
-    }
   }
 
   // ---- API helper -----------------------------------------------------------
@@ -467,7 +385,6 @@
   function showLogin() {
     state.authed = false;
     stopPolling();
-    stopAudio();
     $("app-view").hidden = true;
     $("login-view").hidden = false;
     const tok = $("login-token");
@@ -481,9 +398,6 @@
     $("login-view").hidden = true;
     $("app-view").hidden = false;
     startPolling();
-    if (state.prefs.music) {
-      startAudio();
-    }
   }
 
   // ---- Status bar -----------------------------------------------------------
@@ -554,14 +468,6 @@
       loadPrefs(data.defaults);
     }
     updateStatusBar(data);
-
-    const totalMsgs = (data.mailboxes || []).reduce(function (acc, b) {
-      return acc + (b.messages || 0);
-    }, 0);
-    if (state.lastMsgCount !== null && totalMsgs > state.lastMsgCount) {
-      playBlip();
-    }
-    state.lastMsgCount = totalMsgs;
 
     const alertsEl = $("mailbox-alerts");
     clearNode(alertsEl);
@@ -784,7 +690,6 @@
     if (added === 0) {
       return;
     }
-    playBlip();
     if (state.prefs.autoscroll) {
       retroScrollToBottom();
     } else {
@@ -1686,7 +1591,6 @@
       state.prefs.density = $("set-density").value;
       state.prefs.poll = Number($("set-poll").value) || 10;
       state.prefs.effects = $("set-effects").checked;
-      state.prefs.music = $("set-music").checked;
       const autoscroll = $("set-autoscroll").checked;
       if (autoscroll !== state.prefs.autoscroll) {
         setAutoscroll(autoscroll);

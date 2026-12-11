@@ -271,3 +271,14 @@
 - **Follow-up:**
   - `docs/operator-console-overview.png` (in README) still shows the classic look. Regenerate it with `A2A_SAVE_OVERVIEW_PNG` after `channels` renames the view.
   - `[ BRACKET ]` button text and ASCII frames (login, About) are markup/JS strings, so they show in both themes. Theming them would mean touching strings the `channels` branch edits.
+
+## 2026-12-11 — Console: delete one channel/mailbox; Music removed; themes live on lenny
+
+- **Outcome:**
+  - Console themes (`console-themes`, see the entry above) merged to `main`, pushed, and live on lenny. The console image was rebuilt from lenny's checkout plus the themed files; the old image is tagged `a2a-mailbox-console:pre-theme` for rollback.
+  - **Delete one mailbox or channel:** new admin-only `DELETE /v1/mailboxes/{id}` (`delivery.delete_mailbox`). It deletes any type or state, channels included, with messages, receipts, participant/member rows and write results (all FK cascades); create keys go NULL; a channel's name frees up; sessions are kept. The console proxies it through `POST /api/mailboxes/{id}/delete` behind the usual admin-write gate. The history page has **DELETE** with a confirm dialog and returns to the list afterwards.
+  - **Music removed** from the console: the WebAudio chiptune, the new-message blip, the Settings checkbox and the `music` UI default. A stored `music` pref or server default is ignored.
+- **Root cause of the ghosts on lenny:** two sticky mailboxes owned by `smoke-a-*` sessions, whose credentials are all revoked. Those sessions are dead, so **PRUNE ALL DEAD** on Sessions would also remove them, with 9 other dead test sessions.
+- **Changed files:** `a2a/{delivery,http}.py`, `a2a/console/app.py`, `a2a/console/public/{app.js,index.html}`, `contract/v1/README.md`, `README.md`, `OPERATIONS.md`, `tests/test_{http,console_http,console_browser}.py`.
+- **Verification:** full suite, 230 tests: only `ContentionTest` fails (known; it fails on clean `main` here too). Contract OK; `npm run lint` clean. New tests: the server delete (any type, cascades, admin-only, the name frees up), the console proxy and gate, and a browser flow against the real mailbox app. Screenshots of the DELETE button and dialog checked.
+- **Follow-up:** deploying the delete needs both images rebuilt on lenny (server route plus console).
